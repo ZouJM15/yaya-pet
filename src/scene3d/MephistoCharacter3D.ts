@@ -122,8 +122,8 @@ function createSharpFeatherBladeGeometry(
 }
 
 /**
- * Sculpted pointed avian crow beak with a crisp dorsal culmen ridge and subtle hooked tip,
- * extending along +Z from z = -0.03 (embedded in head) to a sharp tip at z = length.
+ * Sculpted chibi crow bill with a softly-rounded tip and gentle dorsal contour,
+ * extending along +Z from z = -0.04 (embedded in head) to a smooth rounded tip at z = length.
  */
 function createSharpBeakGeometry(
   halfW: number,
@@ -132,15 +132,15 @@ function createSharpBeakGeometry(
   hookDrop: number,
   isUpper: boolean
 ): THREE.BufferGeometry {
-  const lenSegs = 24;
-  const radSegs = 28;
+  const lenSegs = 28;
+  const radSegs = 32;
   const totalVerts = 2 + (lenSegs - 1) * radSegs;
   const positions = new Float32Array(totalVerts * 3);
   const indices: number[] = [];
 
   positions[0] = 0;
   positions[1] = 0;
-  positions[2] = -0.03;
+  positions[2] = -0.04;
 
   const tipIdx = totalVerts - 1;
   positions[tipIdx * 3] = 0;
@@ -148,10 +148,13 @@ function createSharpBeakGeometry(
   positions[tipIdx * 3 + 2] = length;
 
   for (let i = 1; i < lenSegs; i++) {
-    const s = i / lenSegs;
-    const taper = Math.pow(1 - s, 0.78);
-    const yCenter = -hookDrop * Math.pow(s, 2.1);
-    const zCenter = THREE.MathUtils.lerp(-0.03, length, s);
+    // Cluster rings near s -> 1 so the rounded beak tip is completely smooth
+    const linearS = i / lenSegs;
+    const s = 0.48 * linearS + 0.52 * ((1 - Math.cos(Math.PI * linearS)) * 0.5);
+    // Convex directional taper with a smooth elliptical rounded tip (no sharp cone point)
+    const taper = Math.sqrt(Math.max(0, 1 - s * s)) * (1 - 0.28 * s * s);
+    const yCenter = -hookDrop * Math.pow(s, 2.0);
+    const zCenter = THREE.MathUtils.lerp(-0.04, length, s);
 
     const ringBase = 1 + (i - 1) * radSegs;
     for (let j = 0; j < radSegs; j++) {
@@ -163,18 +166,18 @@ function createSharpBeakGeometry(
       let yLocal: number;
       if (isUpper) {
         if (cy >= 0) {
-          // Peaked dorsal culmen ridge catches directional studio highlights cleanly
-          yLocal = halfH * Math.pow(cy, 0.76);
-          xPinch = 1 - 0.26 * cy * cy;
+          // Soft, rounded dorsal bridge with just a subtle crow contour
+          yLocal = halfH * Math.pow(cy, 0.90);
+          xPinch = 1 - 0.12 * cy * cy;
         } else {
-          yLocal = halfH * 0.20 * cy;
+          yLocal = halfH * 0.36 * cy;
         }
       } else {
         if (cy >= 0) {
-          yLocal = halfH * 0.18 * cy;
+          yLocal = halfH * 0.24 * cy;
         } else {
-          yLocal = -halfH * Math.pow(-cy, 0.78);
-          xPinch = 1 - 0.22 * cy * cy;
+          yLocal = -halfH * Math.pow(-cy, 0.90);
+          xPinch = 1 - 0.10 * cy * cy;
         }
       }
 
@@ -827,33 +830,34 @@ export class MephistoCharacter3D {
 
   private buildBeak(mat: THREE.Material): void {
     const beakGroup = new THREE.Group();
-    beakGroup.position.set(0, 0.285, 0.448);
+    beakGroup.position.set(0, 0.290, 0.448);
     this.headGroup.add(beakGroup);
-    this.anchors.mouthProp.position.set(0, -0.05, 0.185);
+    this.anchors.mouthProp.position.set(0, -0.052, 0.180);
     beakGroup.add(this.anchors.mouthProp);
 
-    const upperGeo = createSharpBeakGeometry(0.088, 0.072, 0.195, 0.036, true);
+    // Sized halfway toward rounded-vinyl (0.088 -> 0.099 width, 0.072 -> 0.082 height) with a soft rounded tip
+    const upperGeo = createSharpBeakGeometry(0.099, 0.082, 0.184, 0.032, true);
     const upperBeak = new THREE.Mesh(upperGeo, mat);
-    upperBeak.position.set(0, 0.010, 0.015);
+    upperBeak.position.set(0, 0.011, 0.018);
     upperBeak.castShadow = true;
     beakGroup.add(upperBeak);
 
-    this.lowerBeakPivot.position.set(0, -0.012, 0.010);
+    this.lowerBeakPivot.position.set(0, -0.015, 0.010);
     beakGroup.add(this.lowerBeakPivot);
 
-    const lowerGeo = createSharpBeakGeometry(0.068, 0.040, 0.150, 0.008, false);
+    const lowerGeo = createSharpBeakGeometry(0.076, 0.046, 0.144, 0.008, false);
     const lowerBeak = new THREE.Mesh(lowerGeo, mat);
-    lowerBeak.position.set(0, -0.004, 0.010);
+    lowerBeak.position.set(0, -0.006, 0.012);
     this.lowerBeakPivot.add(lowerBeak);
 
-    const tongueGeo = new THREE.SphereGeometry(0.044, 20, 14);
-    tongueGeo.scale(0.85, 0.36, 1.15);
+    const tongueGeo = new THREE.SphereGeometry(0.046, 20, 14);
+    tongueGeo.scale(0.88, 0.38, 1.12);
     const tongueMat = new THREE.MeshStandardMaterial({
       color: 0xc25c6b,
       roughness: 0.7,
     });
     const tongue = new THREE.Mesh(tongueGeo, tongueMat);
-    tongue.position.set(0, 0.004, 0.042);
+    tongue.position.set(0, 0.005, 0.040);
     this.lowerBeakPivot.add(tongue);
   }
 
