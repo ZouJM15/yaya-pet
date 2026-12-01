@@ -308,23 +308,22 @@ export class MephistoScene3D {
     this.scene.add(this.character.leftWing.mesh);
     this.scene.add(this.character.rightWing.mesh);
 
-    // Initialize asymmetrical kurocat-style resting pose: mouse-side wing perched on mouse, other wing tucked!
+    // Initialize both wings tucked at resting anchors (wing only goes onto mouse when mouse is active!)
     const initMouseSide = this.peripherals.getMouseViewerSide();
     this.character.setIdleMouseSide(initMouseSide, true);
-    const initMouseTip = this.peripherals.getMouseDomeWorldPoint('none').add(new THREE.Vector3(0, 0.024, 0));
-    const initL = initMouseSide === 'left' ? initMouseTip : this.character.getRestWingTipWorld('left');
-    const initR = initMouseSide === 'right' ? initMouseTip : this.character.getRestWingTipWorld('right');
+    const initL = this.character.getRestWingTipWorld('left');
+    const initR = this.character.getRestWingTipWorld('right');
     this.leftWingState = {
       curTip: initL.clone(),
       targetTip: initL.clone(),
-      mode: initMouseSide === 'left' ? 'mouse' : 'rest',
+      mode: 'rest',
       holdTimer: 0,
       strikePhase: 0,
     };
     this.rightWingState = {
       curTip: initR.clone(),
       targetTip: initR.clone(),
-      mode: initMouseSide === 'right' ? 'mouse' : 'rest',
+      mode: 'rest',
       holdTimer: 0,
       strikePhase: 0,
     };
@@ -889,20 +888,14 @@ export class MephistoScene3D {
           st.holdTimer = Math.max(0, st.holdTimer - dt);
         }
 
-        // Active mouse tracking OR idle mouse-side wing casually resting on the 3D mouse dome (kurocat pose!)
+        // Only drape mouse-side wing onto the 3D mouse dome while mouse is actively moving/clicking!
         if (this.mouseActiveTimer > 0 && side === mouseSide) {
           st.mode = 'mouse';
           this.peripherals.getMouseDomeWorldPoint(this.activeMouseClick, st.targetTip);
           st.targetTip.y += 0.024;
         } else if (st.holdTimer <= 0 && this.pressedKeys.size === 0) {
-          if (side === mouseSide) {
-            st.mode = 'mouse';
-            this.peripherals.getMouseDomeWorldPoint('none', st.targetTip);
-            st.targetTip.y += 0.024;
-          } else {
-            st.mode = 'rest';
-            this.character.getRestWingTipWorld(side, st.targetTip);
-          }
+          st.mode = 'rest';
+          this.character.getRestWingTipWorld(side, st.targetTip);
         }
       }
 
@@ -942,18 +935,14 @@ export class MephistoScene3D {
       this.peripherals.setMouseNormalized(0, 0);
     }
 
-    if (this.privacyMode) {
+    if (
+      this.privacyMode ||
+      (this.leftWingState.mode === 'rest' && this.rightWingState.mode === 'rest')
+    ) {
       this.character.setBodyScoot(0);
     } else if (this.mouseActiveTimer > 0 && this.pressedKeys.size === 0) {
       const mPos = this.peripherals.getMouseDomeWorldPoint('none', this.tmpVec);
       this.character.setBodyScoot(mPos.x * 0.85);
-    } else if (
-      this.leftWingState.holdTimer <= 0 &&
-      this.rightWingState.holdTimer <= 0 &&
-      this.pressedKeys.size === 0
-    ) {
-      const mPos = this.peripherals.getMouseDomeWorldPoint('none', this.tmpVec);
-      this.character.setBodyScoot(mPos.x * 0.45);
     }
   }
 
