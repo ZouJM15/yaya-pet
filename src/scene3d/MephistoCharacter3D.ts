@@ -12,8 +12,8 @@ const CROW_SHEEN_HEX = 0x7a8296;
 const COLLAR_WHITE_HEX = 0xf5f6fa;
 
 /**
- * Sculpted pointed feather blade with a central rachis ridge and razor-thin lateral vanes,
- * growing along +Y from (0,0,0) to a needle-crisp tip at (curveSide, length, -curveBack).
+ * Sculpted tapered feather plume with smooth rounded-elliptical thickness and a softly-rounded tip,
+ * growing along +Y from (0,0,0) to (curveSide, length, -curveBack).
  */
 function createSharpFeatherBladeGeometry(
   length: number,
@@ -22,8 +22,8 @@ function createSharpFeatherBladeGeometry(
   curveBack: number,
   curveSide = 0
 ): THREE.BufferGeometry {
-  const lenSegs = 22;
-  const radSegs = 16;
+  const lenSegs = 28;
+  const radSegs = 20;
   const totalVerts = 2 + (lenSegs - 1) * radSegs;
   const positions = new Float32Array(totalVerts * 3);
   const indices: number[] = [];
@@ -33,7 +33,7 @@ function createSharpFeatherBladeGeometry(
   positions[1] = 0;
   positions[2] = 0;
 
-  // Sharp tip pole
+  // Softly-rounded tip pole
   const tipIdx = totalVerts - 1;
   positions[tipIdx * 3] = curveSide;
   positions[tipIdx * 3 + 1] = length;
@@ -45,7 +45,9 @@ function createSharpFeatherBladeGeometry(
   const worldZ = new THREE.Vector3(0, 0, 1);
 
   for (let i = 1; i < lenSegs; i++) {
-    const t = i / lenSegs;
+    // Cluster extra rings near the tip so the small rounded cap is silky smooth
+    const linearT = i / lenSegs;
+    const t = 0.55 * linearT + 0.45 * ((1 - Math.cos(Math.PI * linearT)) * 0.5);
     const cx = curveSide * Math.pow(t, 1.65);
     const cy = length * t;
     const cz = -curveBack * Math.pow(t, 1.75);
@@ -63,12 +65,17 @@ function createSharpFeatherBladeGeometry(
     else right.normalize();
     forward.crossVectors(right, tangent).normalize();
 
-    // Narrow stem -> full vane -> razor-sharp V-taper to tip
-    const wScale =
-      t < 0.40
-        ? 0.24 + 0.76 * Math.sin((t / 0.40) * Math.PI * 0.5)
-        : Math.pow(Math.max(0, 1 - (t - 0.40) / 0.60), 0.84);
-    const thScale = Math.pow(1 - t, 0.72);
+    // Sleek feather taper that finishes in a neat, softly-rounded tip (never a zero-thickness needle)
+    let wScale: number;
+    let tipCap = 1.0;
+    if (t < 0.40) {
+      wScale = 0.28 + 0.72 * Math.sin((t / 0.40) * Math.PI * 0.5);
+    } else {
+      const u = (t - 0.40) / 0.60;
+      tipCap = Math.pow(Math.max(0, 1 - u * u), 0.55);
+      wScale = tipCap * (1 - 0.16 * u);
+    }
+    const thScale = (0.64 + 0.36 * (1 - t * 0.60)) * tipCap;
 
     const ringBase = 1 + (i - 1) * radSegs;
     for (let j = 0; j < radSegs; j++) {
@@ -77,8 +84,8 @@ function createSharpFeatherBladeGeometry(
       const sinA = Math.sin(ang);
 
       const xOff = cosA * maxHalfWidth * wScale;
-      // Diamond-lenticular cross-section: crisp central shaft, paper-thin outer feather edges
-      const zOff = sinA * maxHalfThick * thScale * (1 - 0.68 * Math.abs(cosA));
+      // Smooth pill/elliptical cross-section (retains solid 3D fullness across the whole vane)
+      const zOff = sinA * maxHalfThick * thScale * (1 - 0.16 * cosA * cosA);
 
       const vIdx = (ringBase + j) * 3;
       positions[vIdx] = cx + right.x * xOff + forward.x * zOff;
@@ -313,20 +320,20 @@ function createTorsoGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Tailored, starched, crisp 14-point origami/Victorian neck ruff tucked snugly into the neck seam
- * (narrower than the pear belly so it accents the neckline without slicing the body into 3 layers!).
+ * Compact, plump, softly-rounded 16-pleat porcelain-vinyl ruff collar from eee28cd
+ * seated snugly in the neck groove.
  */
 function createPerkyRuffCollarGeometry(): THREE.BufferGeometry {
-  const radialSegs = 224;
-  const profileSegs = 16;
-  const pleatCount = 14;
+  const radialSegs = 200;
+  const profileSegs = 18;
+  const pleatCount = 16;
 
   const positions: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
 
-  const innerR = 0.35;
-  const outerR = 0.535;
+  const innerR = 0.355;
+  const outerR = 0.575;
   const ringMidR = (innerR + outerR) * 0.5;
   const halfSpan = (outerR - innerR) * 0.5;
 
@@ -336,37 +343,34 @@ function createPerkyRuffCollarGeometry(): THREE.BufferGeometry {
     const cosA = Math.cos(angle);
     const sinA = Math.sin(angle);
 
-    // Crisp triangular accordion crease wave + angular star-cut outer points
-    const s = Math.sin(pleatCount * angle);
-    const triWave = (2 / Math.PI) * Math.asin(THREE.MathUtils.clamp(s, -1, 1));
-    const wave = 0.76 * triWave + 0.24 * s;
-    const sharpPoint = Math.pow(0.5 + 0.5 * triWave, 1.35) * 2 - 1; // -1 in valley, +1 sharp tip at ridge
+    // Smooth, soft rounded accordion wave + gentle scalloped outer rim
+    const wave = Math.sin(pleatCount * angle);
+    const scallop = Math.cos(pleatCount * angle);
 
     for (let j = 0; j <= profileSegs; j++) {
       const v = j / profileSegs;
       const phi = v * Math.PI * 2;
 
-      const localR = Math.cos(phi); // -1 inner neck -> +1 outer crisp point
+      const localR = Math.cos(phi); // -1 inner neck -> +1 outer rounded edge
       const localY = Math.sin(phi); // +1 top -> -1 underside
 
       const radialFactor = (localR + 1) * 0.5;
       const r =
         ringMidR +
-        localR * (halfSpan + 0.036 * sharpPoint * Math.pow(radialFactor, 0.9));
+        localR * (halfSpan + 0.018 * scallop * radialFactor);
 
-      // Crisp thin starched fabric edge + perky upward-standing collar cup
-      const thickness = 0.013 + 0.011 * (1 - radialFactor);
-      const pleatY = wave * 0.040 * Math.pow(radialFactor, 1.05);
-      const standCupY = 0.036 * Math.pow(radialFactor, 1.15);
+      // Plump, tactile designer-vinyl collar thickness (smooth rounded edge, never paper-thin!)
+      const thickness = 0.025 + 0.009 * (1 - Math.abs(localR));
+      const pleatY = wave * 0.028 * Math.pow(radialFactor, 1.10);
+      const standCupY = 0.018 * Math.pow(radialFactor, 1.15);
       const y = localY * thickness + pleatY + standCupY;
 
       positions.push(cosA * r, y, sinA * r);
 
-      // Crisp fold contrast in valleys so starched pleats read sharply
-      const valley = 0.91 + 0.09 * wave * radialFactor;
-      const under = localY < 0 ? 0.92 : 1.0;
+      const valley = 0.935 + 0.065 * wave * radialFactor;
+      const under = localY < 0 ? 0.93 : 1.0;
       const shade = Math.min(1.0, valley * under);
-      colors.push(shade, shade, Math.min(1.0, shade * 1.015));
+      colors.push(shade, shade, Math.min(1.0, shade * 1.01));
     }
   }
 
@@ -640,12 +644,12 @@ export class MephistoCharacter3D {
 
     const ruffCollarMat = new THREE.MeshPhysicalMaterial({
       color: COLLAR_WHITE_HEX,
-      roughness: 0.68,
+      roughness: 0.72,
       metalness: 0.0,
       vertexColors: true,
       sheen: 0.6,
       sheenColor: new THREE.Color(0xffffff),
-      sheenRoughness: 0.55,
+      sheenRoughness: 0.6,
     });
 
     // 1. Grounded continuous pear torso
@@ -662,10 +666,10 @@ export class MephistoCharacter3D {
     // 3. Crisp 3-feather pointed fan tail sweeping out asymmetrically for silhouette balance
     this.buildTail(crowBodyMat);
 
-    // 4. Tailored, starched 14-point ruff collar seated snugly into the neck seam
+    // 4. Compact, plump rounded ruff collar from eee28cd seated snugly into the neck seam
     const collarMesh = new THREE.Mesh(createPerkyRuffCollarGeometry(), ruffCollarMat);
-    collarMesh.position.set(0, 0.845, 0.015);
-    collarMesh.rotation.x = 0.11;
+    collarMesh.position.set(0, 0.85, 0.015);
+    collarMesh.rotation.x = 0.08;
     collarMesh.castShadow = true;
     collarMesh.receiveShadow = true;
     collarMesh.name = 'MephistoRuffCollar';
@@ -737,9 +741,9 @@ export class MephistoCharacter3D {
     this.tuftGroup.name = 'MephistoHeadTuft';
     this.headGroup.add(this.tuftGroup);
 
-    // Big-medium-small trio of sharp curved crown feathers
+    // Big-medium-small trio of curved crown feathers with fuller 3D thickness & softly-rounded tips
     const mainBlade = new THREE.Mesh(
-      createSharpFeatherBladeGeometry(0.245, 0.046, 0.017, 0.075, 0.042),
+      createSharpFeatherBladeGeometry(0.242, 0.047, 0.026, 0.074, 0.042),
       mat
     );
     mainBlade.rotation.set(-0.08, 0.0, -0.14);
@@ -747,7 +751,7 @@ export class MephistoCharacter3D {
     this.tuftGroup.add(mainBlade);
 
     const midBlade = new THREE.Mesh(
-      createSharpFeatherBladeGeometry(0.172, 0.038, 0.014, 0.058, 0.048),
+      createSharpFeatherBladeGeometry(0.170, 0.039, 0.022, 0.056, 0.048),
       mat
     );
     midBlade.position.set(0.030, -0.014, -0.014);
@@ -756,7 +760,7 @@ export class MephistoCharacter3D {
     this.tuftGroup.add(midBlade);
 
     const smallBlade = new THREE.Mesh(
-      createSharpFeatherBladeGeometry(0.108, 0.029, 0.011, 0.034, -0.020),
+      createSharpFeatherBladeGeometry(0.108, 0.030, 0.017, 0.034, -0.020),
       mat
     );
     smallBlade.position.set(-0.024, -0.012, 0.006);
@@ -794,7 +798,7 @@ export class MephistoCharacter3D {
     this.torsoGroup.add(this.tailGroup);
 
     const makeTailFeather = (len: number, halfW: number, upFlick: number): THREE.BufferGeometry => {
-      const geo = createSharpFeatherBladeGeometry(len, halfW, 0.018, upFlick, 0);
+      const geo = createSharpFeatherBladeGeometry(len, halfW, 0.028, upFlick, 0);
       geo.rotateX(Math.PI * 0.5);
       geo.rotateY(Math.PI);
       return geo;

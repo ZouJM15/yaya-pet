@@ -219,38 +219,38 @@ export class WingMesh3D {
       this.outAxis.crossVectors(this.tangent, this.normal).normalize();
       this.outAxis.multiplyScalar(-this.sideSign);
 
-      // Smooth root socket at t=0, crisp pointed primary-feather taper toward t=1
+      // Smooth root socket at t=0, sleek taper finishing in a softly-rounded tip at t=1
       let capScale = 1;
       if (t < 0.07) {
         const k = t / 0.07;
         capScale = Math.sqrt(Math.max(0, 1 - (1 - k) * (1 - k)));
       } else if (mode === 'privacy' && t > 0.72) {
         const k = (t - 0.72) / 0.28;
-        capScale = Math.pow(Math.max(0, 1 - k), 0.62);
-      } else if (mode !== 'privacy' && t > 0.50) {
-        const k = (t - 0.50) / 0.50;
-        capScale = Math.pow(Math.max(0, 1 - k), 0.88);
+        capScale = Math.pow(Math.max(0, 1 - k * k), 0.55);
+      } else if (mode !== 'privacy' && t > 0.52) {
+        const k = (t - 0.52) / 0.48;
+        capScale = Math.pow(Math.max(0, 1 - k * k), 0.56) * (1 - 0.24 * k);
       }
 
-      // Streamlined avian wing-blade chord (slim wrist, graceful mid-blade, sharp tip)
+      // Streamlined avian wing-blade chord
       const belly = Math.sin(Math.pow(t, 0.68) * Math.PI);
       const privacyWide = mode === 'privacy' ? 1.65 : mode === 'rest' ? 1.06 : 0.94;
       const baseHalfChord = (0.068 + 0.064 * belly) * scaleFactor * privacyWide * capScale;
 
-      // Subtle layered primary-feather barbs on the trailing edge near the distal half
-      const barb1 = Math.max(0, 1 - Math.abs((t - 0.62) / 0.09)) * 0.015 * scaleFactor;
-      const barb2 = Math.max(0, 1 - Math.abs((t - 0.78) / 0.08)) * 0.012 * scaleFactor;
+      // Soft, smoothly-rounded primary-feather undulations on the trailing edge (no sharp triangle kinks)
+      const barb1 = Math.exp(-Math.pow((t - 0.62) / 0.08, 2)) * 0.011 * scaleFactor * capScale;
+      const barb2 = Math.exp(-Math.pow((t - 0.77) / 0.07, 2)) * 0.009 * scaleFactor * capScale;
       const trailingNotch = mode === 'privacy' ? 0 : barb1 + barb2;
 
+      // Wing thickness kept identical to 1d87438
       const halfThick = baseHalfChord * (mode === 'privacy' ? 0.48 : 0.44);
 
       for (let j = 0; j < RAD_SEGS; j++) {
         const { x: c, y: sn } = ringDirections[j];
 
-        // Leading edge (c < 0) is tighter & sleeker; trailing edge (c > 0) tapers into a crisp feather vane
         const chordExtent =
-          c >= 0 ? c * (baseHalfChord + trailingNotch * c) : c * (baseHalfChord * 0.74);
-        const vanePinch = c > 0 ? 1 - 0.38 * c * c : 1;
+          c >= 0 ? c * (baseHalfChord + trailingNotch * c) : c * (baseHalfChord * 0.76);
+        const vanePinch = c > 0 ? 1 - 0.16 * c * c : 1;
         const thickExtent =
           (sn >= 0 ? sn * halfThick * 1.06 : sn * halfThick * 0.82) * vanePinch;
 
