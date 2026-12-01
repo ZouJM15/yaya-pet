@@ -1,0 +1,814 @@
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type {
+  KeyboardLayoutId,
+  KeyboardOrientation,
+  KeycapThemeId,
+} from '../types';
+import {
+  KEYBOARD_LAYOUTS,
+  type KeyAccent,
+  type KeyboardLayoutSpec,
+  type KeySpec3D,
+} from './keyboardData';
+
+interface KeyPalette {
+  caseColor: number;
+  plateColor: number;
+  accentStrip: number;
+  alphaBg: string;
+  alphaFg: string;
+  modBg: string;
+  modFg: string;
+  primaryBg: string;
+  primaryFg: string;
+  wasdBg: string;
+  wasdFg: string;
+  spaceBg: string;
+  activeEmissive: number;
+  mouseBody: number;
+  mouseWheel: number;
+  mouseSeam: string;
+}
+
+const PALETTES: Record<KeycapThemeId, KeyPalette> = {
+  sylus: {
+    // Dark graphite case anchors the dark crow; milk-white caps; ONE accent hue (ruby), no pink
+    caseColor: 0x2b2d35,
+    plateColor: 0x1d1f25,
+    accentStrip: 0xd62840,
+    alphaBg: '#f3f2ef',
+    alphaFg: '#24262e',
+    modBg: '#e4e3ea',
+    modFg: '#353844',
+    primaryBg: '#d62840',
+    primaryFg: '#ffffff',
+    wasdBg: '#f3f2ef',
+    wasdFg: '#c8223a',
+    spaceBg: '#f3f2ef',
+    activeEmissive: 0xc8223a,
+    mouseBody: 0xf2f1ee,
+    mouseWheel: 0xc43045,
+    mouseSeam: 'rgba(68, 72, 86, 0.42)',
+  },
+  obsidian: {
+    // Clean milk-white alphas + sleek charcoal outer modifiers + crimson accents (红白 + 少量深色)
+    caseColor: 0x323540,
+    plateColor: 0x22252e,
+    accentStrip: 0xd62840,
+    alphaBg: '#f2f1ee',
+    alphaFg: '#22242c',
+    modBg: '#414452',
+    modFg: '#f2f3f8',
+    primaryBg: '#d4273f',
+    primaryFg: '#ffffff',
+    wasdBg: '#f2f1ee',
+    wasdFg: '#c8223a',
+    spaceBg: '#f2f1ee',
+    activeEmissive: 0xc8223a,
+    mouseBody: 0xf2f1ee,
+    mouseWheel: 0xc43045,
+    mouseSeam: 'rgba(68, 72, 86, 0.44)',
+  },
+  retro: {
+    // Reference-inspired warm milk-white + slate modifiers + warm amber-orange
+    caseColor: 0x2c2f38,
+    plateColor: 0x22242c,
+    accentStrip: 0xea862c,
+    alphaBg: '#f3efe6',
+    alphaFg: '#25272e',
+    modBg: '#e4dfd4',
+    modFg: '#2e3038',
+    primaryBg: '#ea862c',
+    primaryFg: '#ffffff',
+    wasdBg: '#ea862c',
+    wasdFg: '#ffffff',
+    spaceBg: '#f3efe6',
+    activeEmissive: 0xd06d18,
+    mouseBody: 0xf3f0e8,
+    mouseWheel: 0x5c606d,
+    mouseSeam: 'rgba(68, 72, 86, 0.44)',
+  },
+};
+
+interface KeycapRuntime {
+  spec: KeySpec3D;
+  group: THREE.Group;
+  bodyMaterial: THREE.MeshStandardMaterial;
+  baseY: number;
+  press: number;
+  targetPress: number;
+  capHeight: number;
+}
+
+const legendTextureCache = new Map<string, THREE.CanvasTexture>();
+const mouseSeamTexCache = new Map<string, THREE.CanvasTexture>();
+let sharedRectAoTexture: THREE.CanvasTexture | null = null;
+let sharedRoundAoTexture: THREE.CanvasTexture | null = null;
+
+function getRectAoTexture(): THREE.CanvasTexture {
+  if (sharedRectAoTexture) return sharedRectAoTexture;
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+  ctx.filter = 'blur(16px)';
+  ctx.fillStyle = 'rgba(18, 22, 36, 0.30)';
+  ctx.beginPath();
+  ctx.roundRect(24, 20, w - 48, h - 40, 22);
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  sharedRectAoTexture = tex;
+  return tex;
+}
+
+function getRoundAoTexture(): THREE.CanvasTexture {
+  if (sharedRoundAoTexture) return sharedRoundAoTexture;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 12, 64, 64, 58);
+  g.addColorStop(0.0, 'rgba(18, 22, 36, 0.28)');
+  g.addColorStop(0.55, 'rgba(18, 22, 36, 0.10)');
+  g.addColorStop(1.0, 'rgba(18, 22, 36, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  sharedRoundAoTexture = tex;
+  return tex;
+}
+
+/**
+ * Generates ultra-clean transparent-background keycap legend texture
+ * (crisp medium-weight geometric typography like GMK / Apple / Keychron keycaps!).
+ */
+function getKeycapLegendTexture(
+  label: string,
+  fgHex: string,
+  isSpace: boolean,
+  theme: KeycapThemeId,
+  widthRatio: number
+): THREE.CanvasTexture | null {
+  if (!isSpace && !label) return null;
+  const key = `${theme}|${fgHex}|${label}|${isSpace ? 'sp' : 'k'}|${widthRatio.toFixed(1)}`;
+  const cached = legendTextureCache.get(key);
+  if (cached) return cached;
+
+  const cw = widthRatio > 2.2 ? 320 : 160;
+  const ch = 160;
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, cw, ch);
+
+  if (isSpace) {
+    // Whisper-thin elegant designer accent line on spacebar
+    const barColor = theme === 'retro' ? '#ea862c' : '#d62840';
+    ctx.fillStyle = barColor;
+    const bw = cw * 0.22;
+    const bh = 6;
+    ctx.beginPath();
+    ctx.roundRect((cw - bw) / 2, (ch - bh) / 2, bw, bh, 3);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = fgHex;
+    const fontSize =
+      label.length <= 1 ? 56 : label.length === 2 ? 40 : label.length === 3 ? 32 : 26;
+    ctx.font = `600 ${fontSize}px "Inter", "Segoe UI", "PingFang SC", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, cw / 2, ch / 2 + 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  legendTextureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates minimalist Apple/Pebble mouse top T-seam decal texture (crisp razor-thin lines!).
+ */
+function getMouseSeamTexture(seamColor: string): THREE.CanvasTexture {
+  const cached = mouseSeamTexCache.get(seamColor);
+  if (cached) return cached;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.strokeStyle = seamColor;
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+
+  // Horizontal subtle arc dividing front click area from smooth palm dome (front is top y=0..220)
+  ctx.beginPath();
+  ctx.moveTo(46, 212);
+  ctx.quadraticCurveTo(256, 232, 466, 212);
+  ctx.stroke();
+
+  // Crisp vertical center split between left & right mouse buttons
+  ctx.beginPath();
+  ctx.moveTo(256, 28);
+  ctx.lineTo(256, 222);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  mouseSeamTexCache.set(seamColor, tex);
+  return tex;
+}
+
+/**
+ * Creates a real sculpted rounded-bevel PBT keycap geometry (smooth rounded corners,
+ * subtle ergonomic top taper & gentle spherical top dish — zero harsh box edges!).
+ */
+function createSculptedKeycapGeometry(kw: number, capH: number, kd: number, isMac: boolean): THREE.BufferGeometry {
+  const radius = Math.min(kw * 0.24, kd * 0.24, capH * 0.42, isMac ? 0.008 : 0.017);
+  const geo = new RoundedBoxGeometry(kw, capH, kd, 3, radius);
+
+  if (!isMac) {
+    const pos = geo.attributes.position;
+    const halfH = capH * 0.5;
+    const halfW = kw * 0.5;
+    const halfD = kd * 0.5;
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      // Smooth height factor 0 at bottom -> 1 at top
+      const hFrac = THREE.MathUtils.clamp((y + halfH) / Math.max(0.001, capH), 0, 1);
+      // Gentle PBT cherry/XDA keycap shoulder taper
+      const taper = 1 - hFrac * 0.11;
+      const nx = x * taper;
+      const nz = z * taper;
+      let ny = y;
+      // Subtle concave ergonomic finger dish on the very top face
+      if (hFrac > 0.82) {
+        const rx = x / Math.max(0.01, halfW);
+        const rz = z / Math.max(0.01, halfD);
+        const distSq = Math.min(1, rx * rx * 0.5 + rz * rz * 0.5);
+        ny -= (1 - distSq) * 0.0042 * ((hFrac - 0.82) / 0.18);
+      }
+      pos.setXYZ(i, nx, ny, nz);
+    }
+    geo.computeVertexNormals();
+  }
+
+  return geo;
+}
+
+export class KeyboardMouse3D {
+  public readonly root = new THREE.Group();
+  private readonly keyboardPivot = new THREE.Group();
+  private readonly keyboardTiltGroup = new THREE.Group();
+  private readonly mousePivot = new THREE.Group();
+  private readonly mouseMoveGroup = new THREE.Group();
+  private readonly mouseTiltGroup = new THREE.Group();
+
+  private layoutId: KeyboardLayoutId = '98';
+  private orientation: KeyboardOrientation = 'mephisto';
+  private themeId: KeycapThemeId = 'sylus';
+
+  private keycaps = new Map<string, KeycapRuntime>();
+  private kbAoMesh: THREE.Mesh | null = null;
+  private boardWidth = 2.7;
+  private boardDepth = 0.96;
+
+  // Minimalist Pebble 3D mouse parts
+  private mouseBodyMat!: THREE.MeshStandardMaterial;
+  private mouseSeamMat!: THREE.MeshBasicMaterial;
+  private mouseWheelMat!: THREE.MeshStandardMaterial;
+  private mouseWheel!: THREE.Mesh;
+
+  private mouseTargetX = 0;
+  private mouseTargetZ = 0;
+  private mouseCurX = 0;
+  private mouseCurZ = 0;
+  private leftBtnPress = 0;
+  private rightBtnPress = 0;
+  private leftBtnTarget = 0;
+  private rightBtnTarget = 0;
+  private wheelSpinVel = 0;
+
+  private readonly tmpVec = new THREE.Vector3();
+
+  constructor() {
+    this.root.name = 'PeripheralsRoot';
+    this.keyboardPivot.add(this.keyboardTiltGroup);
+    this.root.add(this.keyboardPivot);
+
+    this.mousePivot.add(this.mouseMoveGroup);
+    this.mouseMoveGroup.add(this.mouseTiltGroup);
+    this.root.add(this.mousePivot);
+
+    this.buildMouse();
+    this.rebuildKeyboard();
+    this.applyOrientation();
+  }
+
+  public getLayout(): KeyboardLayoutId {
+    return this.layoutId;
+  }
+
+  public getOrientation(): KeyboardOrientation {
+    return this.orientation;
+  }
+
+  public getTheme(): KeycapThemeId {
+    return this.themeId;
+  }
+
+  public getMouseViewerSide(): 'left' | 'right' {
+    return this.orientation === 'mephisto' ? 'left' : 'right';
+  }
+
+  public setLayout(id: KeyboardLayoutId): void {
+    if (this.layoutId === id) return;
+    this.layoutId = id;
+    this.rebuildKeyboard();
+    this.applyOrientation();
+  }
+
+  public setOrientation(orient: KeyboardOrientation): void {
+    if (this.orientation === orient) return;
+    this.orientation = orient;
+    this.applyOrientation();
+  }
+
+  public setTheme(theme: KeycapThemeId): void {
+    if (this.themeId === theme) return;
+    this.themeId = theme;
+    this.rebuildKeyboard();
+    this.applyMousePalette();
+    this.applyOrientation();
+  }
+
+  private getKeyColors(accent: KeyAccent, pal: KeyPalette, isMacBook: boolean): { bg: string; fg: string } {
+    if (isMacBook) {
+      if (accent === 'primary') {
+        return { bg: pal.primaryBg, fg: pal.primaryFg };
+      }
+      if (this.themeId === 'sylus') {
+        return { bg: '#fafafe', fg: '#333642' };
+      }
+      return { bg: '#262832', fg: '#eff1f7' };
+    }
+    switch (accent) {
+      case 'primary':
+        return { bg: pal.primaryBg, fg: pal.primaryFg };
+      case 'mod':
+        return { bg: pal.modBg, fg: pal.modFg };
+      case 'wasd':
+        return { bg: pal.wasdBg, fg: pal.wasdFg };
+      case 'space':
+        return { bg: pal.spaceBg, fg: pal.alphaFg };
+      case 'alpha':
+      default:
+        return { bg: pal.alphaBg, fg: pal.alphaFg };
+    }
+  }
+
+  private clearGroup(group: THREE.Group): void {
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      child.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          mesh.geometry?.dispose();
+          if (Array.isArray(mesh.material)) {
+            mesh.material.forEach((m) => m.dispose());
+          } else {
+            mesh.material?.dispose();
+          }
+        }
+      });
+    }
+  }
+
+  private rebuildKeyboard(): void {
+    this.clearGroup(this.keyboardTiltGroup);
+    this.keycaps.clear();
+
+    const spec: KeyboardLayoutSpec = KEYBOARD_LAYOUTS[this.layoutId];
+    const pal = PALETTES[this.themeId];
+    const u = spec.unitSize * 0.72;
+    const isMac = Boolean(spec.isMacBook);
+
+    const innerW = spec.totalUnitsW * u;
+    const innerD = spec.totalUnitsH * u;
+    const padX = isMac ? 0.09 : 0.095;
+    const padZBack = isMac ? 0.075 : 0.095;
+    const padZFront = isMac ? 0.085 : 0.095;
+
+    this.boardWidth = innerW + padX * 2;
+    this.boardDepth = innerD + padZBack + padZFront;
+
+    const caseH = isMac ? 0.052 : 0.128;
+    const caseColor = isMac ? 0xd2d6de : pal.caseColor;
+
+    // 0. Flat cloud-soft ground AO contact shadow directly on the desk beneath the keyboard (y = 0.0015)
+    if (this.kbAoMesh) {
+      this.keyboardPivot.remove(this.kbAoMesh);
+      this.kbAoMesh.geometry.dispose();
+      (this.kbAoMesh.material as THREE.Material).dispose();
+    }
+    this.kbAoMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(this.boardWidth + 0.34, this.boardDepth + 0.34),
+      new THREE.MeshBasicMaterial({
+        map: getRectAoTexture(),
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.72,
+      })
+    );
+    this.kbAoMesh.rotation.x = -Math.PI * 0.5;
+    this.kbAoMesh.position.set(0, 0.0015, 0);
+    this.keyboardPivot.add(this.kbAoMesh);
+
+    // 1. Sleek rounded-bevel CNC aluminum / matte-ceramic keyboard chassis
+    const caseGeo = new RoundedBoxGeometry(
+      this.boardWidth,
+      caseH,
+      this.boardDepth,
+      4,
+      isMac ? 0.020 : 0.036
+    );
+    const caseMat = new THREE.MeshStandardMaterial({
+      color: caseColor,
+      roughness: isMac ? 0.55 : 0.88,
+      metalness: isMac ? 0.20 : 0.0,
+    });
+    const caseMesh = new THREE.Mesh(caseGeo, caseMat);
+    caseMesh.position.set(0, caseH * 0.5, (padZFront - padZBack) * 0.5);
+    caseMesh.castShadow = true;
+    caseMesh.receiveShadow = true;
+    this.keyboardTiltGroup.add(caseMesh);
+
+    // 2. Crisp recessed switch plate well
+    const wellGeo = new RoundedBoxGeometry(innerW + 0.042, 0.018, innerD + 0.042, 2, 0.008);
+    const wellMat = new THREE.MeshStandardMaterial({
+      color: pal.plateColor,
+      roughness: 0.75,
+      metalness: 0.12,
+    });
+    const wellMesh = new THREE.Mesh(wellGeo, wellMat);
+    wellMesh.position.set(0, caseH + 0.001, 0);
+    wellMesh.receiveShadow = true;
+    this.keyboardTiltGroup.add(wellMesh);
+
+    // 3. Whisper-thin designer accent bar on front bezel
+    if (!isMac) {
+      const stripGeo = new RoundedBoxGeometry(this.boardWidth * 0.22, 0.018, 0.018, 2, 0.008);
+      const stripMat = new THREE.MeshStandardMaterial({
+        color: pal.accentStrip,
+        roughness: 0.65,
+        metalness: 0.0,
+      });
+      const stripMesh = new THREE.Mesh(stripGeo, stripMat);
+      stripMesh.position.set(0, caseH * 0.52, -this.boardDepth * 0.5 + 0.005);
+      this.keyboardTiltGroup.add(stripMesh);
+    }
+
+    // 4. Sculpted rounded-bevel PBT keycaps + crisp flush medium-weight top legends!
+    const gap = isMac ? 0.015 : 0.017;
+    const capH = isMac ? 0.025 : 0.072;
+    const originX = -innerW * 0.5;
+    const originZ = -innerD * 0.5;
+
+    for (const k of spec.keys) {
+      const kw = Math.max(0.055, k.w * u - gap);
+      const kd = Math.max(0.055, k.h * u - gap);
+      const cx = originX + (k.u + k.w * 0.5) * u;
+      const cz = originZ + (k.v + k.h * 0.5) * u;
+
+      const { bg, fg } = this.getKeyColors(k.accent, pal, isMac);
+      // Soft matte PBT keycaps (zero harsh white specular glare, crisp readable legends!)
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(bg),
+        roughness: 0.92,
+        metalness: 0.0,
+        emissive: new THREE.Color(0x000000),
+        emissiveIntensity: 0,
+      });
+
+      const keyGroup = new THREE.Group();
+      const baseY = caseH + capH * 0.5 + 0.004;
+      keyGroup.position.set(cx, baseY, cz);
+
+      const capGeo = createSculptedKeycapGeometry(kw, capH, kd, isMac);
+      const capMesh = new THREE.Mesh(capGeo, bodyMat);
+      capMesh.castShadow = true;
+      capMesh.receiveShadow = true;
+      keyGroup.add(capMesh);
+
+      const legendTex = getKeycapLegendTexture(k.label, fg, k.accent === 'space', this.themeId, k.w);
+      if (legendTex) {
+        const topScale = isMac ? 0.86 : 0.78;
+        const decalGeo = new THREE.PlaneGeometry(kw * topScale, kd * topScale);
+        decalGeo.rotateX(-Math.PI * 0.5);
+        const decalMat = new THREE.MeshBasicMaterial({
+          map: legendTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        });
+        const decal = new THREE.Mesh(decalGeo, decalMat);
+        // Sits cleanly ABOVE the keycap top surface so letters NEVER clip inside the dish rim!
+        decal.position.y = capH * 0.5 + 0.0014;
+        keyGroup.add(decal);
+      }
+
+      this.keyboardTiltGroup.add(keyGroup);
+      this.keycaps.set(k.code, {
+        spec: k,
+        group: keyGroup,
+        bodyMaterial: bodyMat,
+        baseY,
+        press: 0,
+        targetPress: 0,
+        capHeight: capH,
+      });
+    }
+
+    this.keyboardTiltGroup.rotation.x = isMac ? 0.032 : 0.075;
+    this.keyboardTiltGroup.position.y = isMac ? 0.008 : 0.026;
+  }
+
+  /**
+   * Builds a minimalist Apple / Logitech Pebble ceramic 3D wireless mouse:
+   * - Satin-ceramic low-profile sculpted dome (clearcoat specular roll-off!)
+   * - Crisp ultra-thin T-seam line on top (zero chunky protruding plates or loud red LEDs!)
+   * - Delicate slim scroll wheel nestled cleanly in a tiny recessed slot
+   */
+  private buildMouse(): void {
+    const pal = PALETTES[this.themeId];
+    this.mouseMoveGroup.scale.setScalar(0.80);
+
+    // Cloud-soft contact AO shadow right beneath the pebble mouse
+    const mouseAo = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.62, 0.82),
+      new THREE.MeshBasicMaterial({
+        map: getRoundAoTexture(),
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.72,
+      })
+    );
+    mouseAo.rotation.x = -Math.PI * 0.5;
+    mouseAo.position.set(0, 0.002, 0);
+    this.mouseMoveGroup.add(mouseAo);
+
+    this.mouseBodyMat = new THREE.MeshStandardMaterial({
+      color: pal.mouseBody,
+      roughness: 0.88,
+      metalness: 0.0,
+      emissive: new THREE.Color(0x000000),
+      emissiveIntensity: 0,
+    });
+
+    this.mouseSeamMat = new THREE.MeshBasicMaterial({
+      map: getMouseSeamTexture(pal.mouseSeam),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+
+    this.mouseWheelMat = new THREE.MeshStandardMaterial({
+      color: pal.mouseWheel,
+      roughness: 0.78,
+      metalness: 0.0,
+    });
+
+    // Sleek low-profile sculpted ceramic pebble body
+    const domeGeo = new THREE.SphereGeometry(0.255, 40, 26, 0, Math.PI * 2, 0, Math.PI * 0.50);
+    domeGeo.scale(0.92, 0.64, 1.32);
+    const domeMesh = new THREE.Mesh(domeGeo, this.mouseBodyMat);
+    domeMesh.position.set(0, 0.024, 0);
+    domeMesh.castShadow = true;
+    domeMesh.receiveShadow = true;
+    this.mouseTiltGroup.add(domeMesh);
+
+    // Flush subtle lower ceramic bevel skirt
+    const baseGeo = new THREE.CylinderGeometry(0.228, 0.214, 0.028, 36);
+    baseGeo.scale(0.92, 1, 1.32);
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0xd8dae2,
+      roughness: 0.65,
+    });
+    const baseMesh = new THREE.Mesh(baseGeo, baseMat);
+    baseMesh.position.set(0, 0.014, 0);
+    baseMesh.castShadow = true;
+    baseMesh.receiveShadow = true;
+    this.mouseTiltGroup.add(baseMesh);
+
+    // Flush contoured top T-seam decal shell (exact minimal designer T-line like kurocat.org!)
+    const seamGeo = new THREE.SphereGeometry(0.258, 36, 22, 0, Math.PI * 2, 0, Math.PI * 0.44);
+    seamGeo.scale(0.92, 0.64, 1.32);
+    // Planar top-down UVs so the T-seam maps razor-sharp across the dome without polar distortion!
+    const sPos = seamGeo.attributes.position;
+    const sUv = seamGeo.attributes.uv;
+    for (let i = 0; i < sPos.count; i++) {
+      const x = sPos.getX(i);
+      const z = sPos.getZ(i);
+      const u = x / (0.258 * 0.92 * 2) + 0.5;
+      const v = 1 - (z / (0.258 * 1.32 * 2) + 0.5);
+      sUv.setXY(i, u, v);
+    }
+    const seamMesh = new THREE.Mesh(seamGeo, this.mouseSeamMat);
+    seamMesh.position.set(0, 0.025, 0);
+    this.mouseTiltGroup.add(seamMesh);
+
+    // Tiny recessed dark wheel well
+    const slotGeo = new RoundedBoxGeometry(0.032, 0.014, 0.088, 2, 0.006);
+    const slotMat = new THREE.MeshStandardMaterial({ color: 0x3b3e48, roughness: 0.8 });
+    const slotMesh = new THREE.Mesh(slotGeo, slotMat);
+    slotMesh.position.set(0, 0.166, -0.118);
+    slotMesh.rotation.x = 0.24;
+    this.mouseTiltGroup.add(slotMesh);
+
+    // Refined slim chamfered scroll wheel
+    const wheelGeo = new THREE.CylinderGeometry(0.030, 0.030, 0.020, 20);
+    wheelGeo.rotateZ(Math.PI * 0.5);
+    this.mouseWheel = new THREE.Mesh(wheelGeo, this.mouseWheelMat);
+    this.mouseWheel.position.set(0, 0.168, -0.118);
+    this.mouseWheel.castShadow = true;
+    this.mouseTiltGroup.add(this.mouseWheel);
+  }
+
+  private applyMousePalette(): void {
+    const pal = PALETTES[this.themeId];
+    this.mouseBodyMat.color.setHex(pal.mouseBody);
+    this.mouseWheelMat.color.setHex(pal.mouseWheel);
+    this.mouseSeamMat.map = getMouseSeamTexture(pal.mouseSeam);
+    this.mouseSeamMat.needsUpdate = true;
+  }
+
+  private applyOrientation(): void {
+    const facingMephisto = this.orientation === 'mephisto';
+    this.keyboardPivot.rotation.y = facingMephisto ? Math.PI : 0;
+    // Tuck keyboard back edge right up against Mephisto's lower belly & feet (z ≈ -0.04, zero awkward gap!)
+    this.keyboardPivot.position.set(0, 0, -0.04 + this.boardDepth * 0.5);
+
+    // Place compact ceramic pebble mouse snugly beside the pulled-in keyboard!
+    const sideSign = facingMephisto ? -1 : 1;
+    const mouseX = sideSign * (this.boardWidth * 0.5 + 0.32);
+    this.mousePivot.position.set(mouseX, 0, -0.04 + this.boardDepth * 0.52);
+    this.mousePivot.rotation.y = facingMephisto ? Math.PI : 0;
+
+    this.root.updateMatrixWorld(true);
+  }
+
+  public getDeskSpan(): { width: number; centerX: number } {
+    const kbLeft = -this.boardWidth * 0.5;
+    const kbRight = this.boardWidth * 0.5;
+    const mx = this.mousePivot.position.x;
+    const minX = Math.min(kbLeft, mx - 0.32);
+    const maxX = Math.max(kbRight, mx + 0.32);
+    return {
+      width: maxX - minX,
+      centerX: (minX + maxX) * 0.5,
+    };
+  }
+
+  public setKeyPressed(code: string, pressed: boolean): boolean {
+    const runtime = this.keycaps.get(code);
+    if (!runtime) return false;
+    runtime.targetPress = pressed ? 1 : 0;
+    return true;
+  }
+
+  public setMouseNormalized(nx: number, ny: number): void {
+    const sign = this.orientation === 'mephisto' ? -1 : 1;
+    this.mouseTargetX = THREE.MathUtils.clamp(nx, -1, 1) * 0.15 * sign;
+    this.mouseTargetZ = THREE.MathUtils.clamp(ny, -1, 1) * 0.14 * sign;
+  }
+
+  public setMouseClick(button: 'left' | 'right' | 'middle', pressed: boolean): void {
+    if (button === 'left') {
+      this.leftBtnTarget = pressed ? 1 : 0;
+    } else if (button === 'right') {
+      this.rightBtnTarget = pressed ? 1 : 0;
+    } else if (button === 'middle' && pressed) {
+      this.wheelSpinVel += 8;
+    }
+  }
+
+  public spinMouseWheel(deltaY: number): void {
+    this.wheelSpinVel += Math.sign(deltaY) * 10;
+  }
+
+  public getAvailableKeyCodes(): string[] {
+    return Array.from(this.keycaps.keys());
+  }
+
+  public getKeyWorldTop(code: string, out = new THREE.Vector3()): THREE.Vector3 | null {
+    const runtime = this.keycaps.get(code);
+    if (!runtime) return null;
+    this.root.updateMatrixWorld(true);
+    out.set(0, runtime.capHeight * 0.5 + 0.010, 0);
+    runtime.group.localToWorld(out);
+    return out;
+  }
+
+  public getSpacebarDualTargets(): { left: THREE.Vector3; right: THREE.Vector3 } | null {
+    const runtime = this.keycaps.get('Space');
+    if (!runtime) return null;
+    this.root.updateMatrixWorld(true);
+    const localLeft = new THREE.Vector3(-0.24, runtime.capHeight * 0.5 + 0.010, 0);
+    const localRight = new THREE.Vector3(0.24, runtime.capHeight * 0.5 + 0.010, 0);
+    const p1 = runtime.group.localToWorld(localLeft);
+    const p2 = runtime.group.localToWorld(localRight);
+    return p1.x <= p2.x ? { left: p1, right: p2 } : { left: p2, right: p1 };
+  }
+
+  public getKeyViewerSide(code: string): 'left' | 'right' {
+    const pos = this.getKeyWorldTop(code, this.tmpVec);
+    if (!pos) return 'right';
+    return pos.x < 0 ? 'left' : 'right';
+  }
+
+  public getMouseDomeWorldPoint(
+    clickBias: 'none' | 'left' | 'right' = 'none',
+    out = new THREE.Vector3()
+  ): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    let lx = 0;
+    let ly = 0.195;
+    let lz = -0.04;
+    if (clickBias === 'left') {
+      lx = -0.075;
+      ly = 0.172;
+      lz = -0.12;
+    } else if (clickBias === 'right') {
+      lx = 0.075;
+      ly = 0.172;
+      lz = -0.12;
+    }
+    out.set(lx, ly, lz);
+    this.mouseMoveGroup.localToWorld(out);
+    return out;
+  }
+
+  public update(dt: number): void {
+    const pal = PALETTES[this.themeId];
+    const activeColor = new THREE.Color(pal.activeEmissive);
+
+    // 1. Animate sculpted PBT keycaps spring travel & gentle active glow
+    const pressLerp = 1 - Math.exp(-34 * dt);
+    const releaseLerp = 1 - Math.exp(-16 * dt);
+    const travel = this.layoutId === 'macbook' ? 0.014 : 0.036;
+
+    for (const k of this.keycaps.values()) {
+      const rate = k.targetPress > k.press ? pressLerp : releaseLerp;
+      k.press += (k.targetPress - k.press) * rate;
+      if (Math.abs(k.press) < 0.001 && k.targetPress === 0) k.press = 0;
+
+      k.group.position.y = k.baseY - k.press * travel;
+      k.bodyMaterial.emissive.copy(activeColor);
+      k.bodyMaterial.emissiveIntensity = k.press * 0.38;
+    }
+
+    // 2. Smooth ceramic pebble mouse glide + subtle tactile click tilt
+    const mouseLerp = 1 - Math.exp(-15 * dt);
+    this.mouseCurX += (this.mouseTargetX - this.mouseCurX) * mouseLerp;
+    this.mouseCurZ += (this.mouseTargetZ - this.mouseCurZ) * mouseLerp;
+    this.mouseMoveGroup.position.set(this.mouseCurX, 0, this.mouseCurZ);
+    this.mouseMoveGroup.rotation.y = -this.mouseCurX * 0.24;
+
+    const btnLerp = 1 - Math.exp(-32 * dt);
+    this.leftBtnPress += (this.leftBtnTarget - this.leftBtnPress) * btnLerp;
+    this.rightBtnPress += (this.rightBtnTarget - this.rightBtnPress) * btnLerp;
+
+    const totalClick = Math.max(this.leftBtnPress, this.rightBtnPress);
+    this.mouseTiltGroup.rotation.x = totalClick * 0.06;
+    this.mouseTiltGroup.rotation.z = (this.leftBtnPress - this.rightBtnPress) * 0.065;
+    this.mouseTiltGroup.position.y = -totalClick * 0.008;
+    this.mouseBodyMat.emissive.copy(activeColor);
+    this.mouseBodyMat.emissiveIntensity = totalClick * 0.14;
+
+    if (Math.abs(this.wheelSpinVel) > 0.05) {
+      this.mouseWheel.rotation.x += this.wheelSpinVel * dt;
+      this.wheelSpinVel *= Math.exp(-8 * dt);
+    }
+  }
+}
