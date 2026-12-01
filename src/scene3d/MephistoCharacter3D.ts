@@ -1,8 +1,26 @@
 import * as THREE from 'three';
 import { WingMesh3D, type WingPoseMode } from './WingMesh3D';
-import type { EyeStyle3D } from '../types';
+import type { BehaviorState3D, EyeStyle3D } from '../types';
+import {
+  createAngryBadgeSprite,
+  createDizzyHaloGroup,
+  createGrabHandsGroup,
+  createSingMicRig,
+  createSleepZzzGroup,
+} from './MephistoProps3D';
 
-export type FaceMood3D = 'aloof' | 'happy' | 'privacy' | 'caw';
+export type FaceMood3D =
+  | 'aloof'
+  | 'idle'
+  | 'work'
+  | 'sing'
+  | 'sleep'
+  | 'angry'
+  | 'happy'
+  | 'grabbed'
+  | 'dizzy'
+  | 'privacy'
+  | 'caw';
 
 // Deep charcoal velvet body (high-contrast silhouette against the light stage, kurocat-style)
 const CROW_GREY_HEX = 0x24252c;
@@ -422,14 +440,24 @@ class StickerFaceCanvas {
     gazeX: number,
     gazeY: number,
     blink: number,
-    eyeStyle: EyeStyle3D = 'original',
-    pupilRoundness = 0.55
+    eyeStyle: EyeStyle3D = 'ruby',
+    pupilRoundness = 1.0,
+    lidDropAnim = -58,
+    lidTiltAnim = 0,
+    dizzyPhase = 0,
+    sparklePhase = 0,
+    starryAlpha = 0
   ): void {
     const gx = Math.round(gazeX * 20) / 20;
     const gy = Math.round(gazeY * 20) / 20;
     const bl = Math.round(blink * 12) / 12;
     const roundness = Math.round(pupilRoundness * 50) / 50;
-    const key = `${mood}|${gx}|${gy}|${bl}|${eyeStyle}|${roundness}`;
+    const ld = Math.round(lidDropAnim * 2) / 2;
+    const lt = Math.round(lidTiltAnim * 2) / 2;
+    const dz = mood === 'dizzy' ? Math.round(dizzyPhase * 12) / 12 : 0;
+    const sa = Math.round(starryAlpha * 25) / 25;
+    const sp = sa > 0 ? Math.round(sparklePhase * 10) / 10 : 0;
+    const key = `${mood}|${gx}|${gy}|${bl}|${eyeStyle}|${roundness}|${ld}|${lt}|${dz}|${sp}|${sa}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
 
@@ -440,16 +468,39 @@ class StickerFaceCanvas {
 
     const RUBY_LINE = '#e23a4e';
 
+    const drawSparkleStar = (sx: number, sy: number, r: number) => {
+      const w = r * 0.23;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - r);
+      ctx.quadraticCurveTo(sx + w, sy - w, sx + r * 0.92, sy);
+      ctx.quadraticCurveTo(sx + w, sy + w, sx, sy + r);
+      ctx.quadraticCurveTo(sx - w, sy + w, sx - r * 0.92, sy);
+      ctx.quadraticCurveTo(sx - w, sy - w, sx, sy - r);
+      ctx.closePath();
+      ctx.fill();
+    };
+
     const drawOneEye = (cx: number, cy: number, sideSign: -1 | 1) => {
       ctx.save();
       ctx.translate(cx, cy);
 
-      if (mood === 'happy') {
+      if (mood === 'happy' || mood === 'sing') {
         ctx.strokeStyle = RUBY_LINE;
-        ctx.lineWidth = 9;
+        ctx.lineWidth = 9.5;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(0, 18, 40, Math.PI * 1.16, Math.PI * 1.84);
+        ctx.arc(0, 20, 40, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
+      if (mood === 'sleep') {
+        ctx.strokeStyle = RUBY_LINE;
+        ctx.lineWidth = 9.0;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, -16, 40, Math.PI * 0.16, Math.PI * 0.84);
         ctx.stroke();
         ctx.restore();
         return;
@@ -467,8 +518,8 @@ class StickerFaceCanvas {
         return;
       }
 
-      if (eyeStyle === 'ruby') {
-        ctx.scale(1, Math.max(0.08, 1 - bl));
+      // Dizzy spiral eye (@_@) on the unified ruby iris base
+      if (mood === 'dizzy') {
         const iris = ctx.createLinearGradient(0, -48, 0, 48);
         iris.addColorStop(0, '#b0213a');
         iris.addColorStop(0.55, '#e0364a');
@@ -477,55 +528,99 @@ class StickerFaceCanvas {
         ctx.beginPath();
         ctx.ellipse(0, 0, 58, 48, 0, 0, Math.PI * 2);
         ctx.fill();
+
         ctx.save();
         ctx.clip();
-        const pupilWidth = THREE.MathUtils.lerp(8, 31, roundness);
-        const pupilHeight = THREE.MathUtils.lerp(36, 31, roundness);
-        ctx.fillStyle = '#111015';
+        ctx.rotate(dizzyPhase * sideSign);
+        ctx.strokeStyle = '#111015';
+        ctx.lineWidth = 6.2;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.ellipse(gx * 13, gy * 9, pupilWidth, pupilHeight, 0, 0, Math.PI * 2);
-        ctx.fill();
+        const maxTheta = Math.PI * 5.2;
+        for (let i = 0; i <= 90; i++) {
+          const th = (i / 90) * maxTheta;
+          const r = 2.5 + th * 2.45;
+          const sx = Math.cos(th) * r;
+          const sy = Math.sin(th) * r;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
         ctx.restore();
         ctx.restore();
         return;
       }
 
-      // Stern almond eye sliced by a sharp angled upper lid
-      const rx = 58;
-      const ry = mood === 'caw' ? 54 : 47;
-      const px = -sideSign * 6 + gx * 14;
-      const py = 4 + gy * 9;
-      const lidDrop = mood === 'caw' ? -ry - 10 : -13 + bl * 60;
-      const tilt = mood === 'caw' ? 0 : sideSign * -12.5;
+      // Unified Ruby + Big Round Dark Pupil Eye Rig:
+      // Idle (full round), Work (focused half-lid), Angry (fierce slanted cut), Grabbed (startled)
+      // all share the EXACT same ruby iris and r=31 dark pupil — driven purely by upper-lid geometry!
+      const rx = mood === 'grabbed' ? 60 : 58;
+      const ry = mood === 'caw' ? 53 : mood === 'grabbed' ? 50 : 48;
+
+      const effectiveDrop =
+        mood === 'caw' || mood === 'grabbed' || sa > 0.02
+          ? -ry - 12
+          : lidDropAnim + bl * 64;
+      const effectiveTilt =
+        mood === 'caw' || mood === 'grabbed' || sa > 0.02
+          ? 0
+          : sideSign * lidTiltAnim;
 
       ctx.save();
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
       ctx.clip();
-      ctx.beginPath();
-      ctx.moveTo(-rx - 10, lidDrop - tilt);
-      ctx.lineTo(rx + 10, lidDrop + tilt);
-      ctx.lineTo(rx + 10, ry + 14);
-      ctx.lineTo(-rx - 10, ry + 14);
-      ctx.closePath();
-      ctx.clip();
+
+      if (effectiveDrop > -ry + 1) {
+        ctx.beginPath();
+        ctx.moveTo(-rx - 12, effectiveDrop - effectiveTilt);
+        ctx.lineTo(rx + 12, effectiveDrop + effectiveTilt);
+        ctx.lineTo(rx + 12, ry + 16);
+        ctx.lineTo(-rx - 12, ry + 16);
+        ctx.closePath();
+        ctx.clip();
+      }
 
       const iris = ctx.createLinearGradient(0, -ry, 0, ry);
-      iris.addColorStop(0.0, '#c82a40');
-      iris.addColorStop(1.0, '#ee4a58');
+      iris.addColorStop(0, '#b0213a');
+      iris.addColorStop(0.55, '#e0364a');
+      iris.addColorStop(1, '#f2575f');
       ctx.fillStyle = iris;
-      ctx.fillRect(-rx - 10, -ry - 10, rx * 2 + 20, ry * 2 + 20);
+      ctx.fillRect(-rx - 12, -ry - 12, rx * 2 + 24, ry * 2 + 24);
 
-      const pr = mood === 'caw' ? 14 : 20;
-      ctx.fillStyle = '#121116';
+      const basePupilR = mood === 'grabbed' ? 22 : mood === 'caw' ? 24 : sa > 0.02 ? 32 : 31;
+      const pupilW =
+        eyeStyle === 'ruby'
+          ? THREE.MathUtils.lerp(8, basePupilR, roundness)
+          : basePupilR;
+      const pupilH =
+        eyeStyle === 'ruby'
+          ? THREE.MathUtils.lerp(36, basePupilR, roundness)
+          : basePupilR;
+
+      // Gently nudge pupil center slightly when upper lid is lowered so the r=31 pupil sits balanced
+      const lidOffsetY = effectiveDrop > -30 ? Math.min(5, (effectiveDrop + 30) * 0.22) : 0;
+      const convergeX = effectiveDrop > -30 ? -sideSign * 4 : 0;
+      const px = convergeX + gx * 13;
+      const py = lidOffsetY + gy * 9;
+      ctx.fillStyle = '#111015';
       ctx.beginPath();
-      ctx.ellipse(px, py, pr * 0.92, pr * 1.15, 0, 0, Math.PI * 2);
+      ctx.ellipse(px, py, pupilW, pupilH, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.beginPath();
-      ctx.arc(px - pr * 0.44, py - pr * 0.48, 4.6, 0, Math.PI * 2);
-      ctx.fill();
+      // Single-click starry sparkle highlights (✦): bright at start, dimming smoothly out over 1.0s!
+      if (sa > 0.015) {
+        const sizeFade = 0.84 + 0.16 * sa;
+        const tw1 = (1 + Math.sin(sparklePhase * 9.0) * 0.08) * sizeFade;
+        const tw2 = (1 + Math.cos(sparklePhase * 9.0 + 1.2) * 0.10) * sizeFade;
+        ctx.fillStyle = `rgba(255, 255, 255, ${sa.toFixed(3)})`;
+        drawSparkleStar(px - 11, py - 10, 14.5 * tw1);
+        drawSparkleStar(px + 13, py + 11, 8.6 * tw2);
+        drawSparkleStar(px + 13, py - 12, 5.2 * tw1);
+        ctx.beginPath();
+        ctx.arc(px - 12, py + 12, 2.7 * sizeFade, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       ctx.restore();
       ctx.restore();
@@ -569,6 +664,10 @@ export class MephistoCharacter3D {
   private readonly shoulderAnchorRight = new THREE.Object3D();
   private readonly restTipAnchorLeft = new THREE.Object3D();
   private readonly restTipAnchorRight = new THREE.Object3D();
+  private readonly singTipAnchorLeft = new THREE.Object3D();
+  private readonly singTipAnchorRight = new THREE.Object3D();
+  private readonly grabTipAnchorLeft = new THREE.Object3D();
+  private readonly grabTipAnchorRight = new THREE.Object3D();
   private readonly privacyEyeAnchorLeft = new THREE.Object3D();
   private readonly privacyEyeAnchorRight = new THREE.Object3D();
 
@@ -576,22 +675,39 @@ export class MephistoCharacter3D {
   private readonly lowerBeakPivot = new THREE.Group();
   private readonly tailGroup = new THREE.Group();
   private readonly tuftGroup = new THREE.Group();
+  private readonly torsoMesh: THREE.Mesh;
+  private readonly collarMesh: THREE.Mesh;
+
+  // State props
+  private readonly angryBadge: THREE.Sprite;
+  private readonly singMicRig: { group: THREE.Group; notes: THREE.Sprite[] };
+  private readonly grabHandsGroup: THREE.Group;
+  private readonly dizzyHaloGroup: THREE.Group;
+  private readonly sleepZzzRig: { group: THREE.Group; sprites: THREE.Sprite[] };
 
   // Expressive animation states
+  private behaviorState: BehaviorState3D = 'idle';
   private gazeTargetX = 0;
   private gazeTargetY = 0;
   private gazeCurX = 0;
   private gazeCurY = 0;
 
-  private faceMood: FaceMood3D = 'aloof';
-  private eyeStyle: EyeStyle3D = 'original';
-  private pupilRoundness = 0.55;
-  private pupilRoundnessTarget = 0.55;
+  private faceMood: FaceMood3D = 'idle';
+  private eyeStyle: EyeStyle3D = 'ruby';
+  private pupilRoundness = 1.0;
+  private pupilRoundnessTarget = 1.0;
+  private lidDropCur = -58;
+  private lidTiltCur = 0;
+  private dizzyPhase = 0;
+  private grabLiftCur = 0;
+  private sleepSquashCur = 0;
   private blinkAmount = 0;
   private blinkTimer = 2.6;
   private blinkDuration = 0;
   private cawOpenAmount = 0;
   private cawTimer = 0;
+  private starryTimer = 0;
+  private starryDuration = 1.0;
   private happyBoost = 0;
 
   // Idle asymmetry direction (-1 when mouse is on viewer-left, +1 when on viewer-right)
@@ -661,6 +777,7 @@ export class MephistoCharacter3D {
     torsoMesh.receiveShadow = true;
     torsoMesh.name = 'MephistoTorso';
     this.torsoGroup.add(torsoMesh);
+    this.torsoMesh = torsoMesh;
     this.bodyHitMesh = torsoMesh;
 
     // 2. Sharp little crow claws peeking beneath the lower front pear base
@@ -677,6 +794,7 @@ export class MephistoCharacter3D {
     collarMesh.receiveShadow = true;
     collarMesh.name = 'MephistoRuffCollar';
     this.torsoGroup.add(collarMesh);
+    this.collarMesh = collarMesh;
 
     // 5. Compact sleek crow head flowing continuously from the neck
     this.headGroup.position.set(0, 0.84, 0.015);
@@ -709,12 +827,18 @@ export class MephistoCharacter3D {
     // 7. Crisp pointed crow beak with dorsal culmen ridge
     this.buildBeak(beakClawMat);
 
-    // 8. Shoulder & snug folded-wing anchors
+    // 8. Shoulder & wing pose anchors
     this.shoulderAnchorLeft.position.set(-0.39, 0.72, 0.05);
     this.shoulderAnchorRight.position.set(0.39, 0.72, 0.05);
     // Tucked wing hugs the pear body sleekly down toward the hip
     this.restTipAnchorLeft.position.set(-0.55, 0.18, 0.04);
     this.restTipAnchorRight.position.set(0.55, 0.18, 0.04);
+    // Singing rhythm wing anchors (perky raised wings keeping the beat!)
+    this.singTipAnchorLeft.position.set(-0.68, 0.56, 0.24);
+    this.singTipAnchorRight.position.set(0.68, 0.56, 0.24);
+    // Grabbed mid-air wing anchors: pinned snugly INSIDE the two hugging hands right against the slimmed ribs!
+    this.grabTipAnchorLeft.position.set(-0.44, 0.21, 0.05);
+    this.grabTipAnchorRight.position.set(0.44, 0.21, 0.05);
     // Privacy mode targets (`没眼看`)
     this.privacyEyeAnchorLeft.position.set(-0.16, 0.35, 0.50);
     this.privacyEyeAnchorRight.position.set(0.16, 0.35, 0.50);
@@ -723,10 +847,29 @@ export class MephistoCharacter3D {
     this.torsoGroup.add(this.shoulderAnchorRight);
     this.torsoGroup.add(this.restTipAnchorLeft);
     this.torsoGroup.add(this.restTipAnchorRight);
+    this.torsoGroup.add(this.singTipAnchorLeft);
+    this.torsoGroup.add(this.singTipAnchorRight);
+    this.torsoGroup.add(this.grabTipAnchorLeft);
+    this.torsoGroup.add(this.grabTipAnchorRight);
     this.headGroup.add(this.privacyEyeAnchorLeft);
     this.headGroup.add(this.privacyEyeAnchorRight);
 
-    // Phase 2 future accessory anchors
+    // Phase 2 & Behavior State 3D Props
+    this.angryBadge = createAngryBadgeSprite();
+    this.headGroup.add(this.angryBadge);
+
+    this.singMicRig = createSingMicRig();
+    this.root.add(this.singMicRig.group);
+
+    this.grabHandsGroup = createGrabHandsGroup();
+    this.torsoGroup.add(this.grabHandsGroup);
+
+    this.dizzyHaloGroup = createDizzyHaloGroup();
+    this.headGroup.add(this.dizzyHaloGroup);
+
+    this.sleepZzzRig = createSleepZzzGroup();
+    this.headGroup.add(this.sleepZzzRig.group);
+
     this.anchors.hat.position.set(0, 0.69, 0);
     this.anchors.chestProp.position.set(0, 0.54, 0.62);
     this.anchors.aura.position.set(0, 0.48, 0);
@@ -865,6 +1008,65 @@ export class MephistoCharacter3D {
     this.faceMood = mood;
   }
 
+  public setBehaviorState(state: BehaviorState3D, instant = false): void {
+    this.behaviorState = state;
+    if (instant) {
+      this.elapsed = 0.35;
+      this.blinkAmount = 0;
+      this.blinkDuration = 0;
+      this.cawTimer = 0;
+      this.starryTimer = state === 'starry' ? 1.0 : 0;
+      this.cawOpenAmount = state === 'sing' ? 0.58 : state === 'grabbed' ? 0.30 : 0;
+      this.happyBoost = state === 'happy' ? 0.85 : 0;
+      this.petWigglePhase = state === 'happy' ? 1.1 : 0;
+      this.grabLiftCur = state === 'grabbed' ? 1 : 0;
+      this.sleepSquashCur = state === 'sleep' ? 1 : 0;
+      this.dizzyPhase = 0.8;
+      const targets = this.getEyelidTargets(state);
+      this.lidDropCur = targets.drop;
+      this.lidTiltCur = targets.tilt;
+    }
+  }
+
+  public getBehaviorState(): BehaviorState3D {
+    return this.behaviorState;
+  }
+
+  private getEyelidTargets(state: BehaviorState3D): { drop: number; tilt: number } {
+    switch (state) {
+      case 'work':
+        // Composed half-lidded supervisor focus (-3.5px subtle slant)
+        return { drop: -15, tilt: -3.5 };
+      case 'angry':
+        // Fierce deep inward slant with the exact same r=31 large dark pupil!
+        return { drop: -9, tilt: -14.5 };
+      case 'idle':
+      default:
+        // Full open round ruby eye + r=31 round dark pupil
+        return { drop: -58, tilt: 0 };
+    }
+  }
+
+  public getSingWingTipWorld(side: 'left' | 'right', out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    const anchor = side === 'left' ? this.singTipAnchorLeft : this.singTipAnchorRight;
+    anchor.getWorldPosition(out);
+    out.y += Math.sin(this.elapsed * 7.5 + (side === 'left' ? 0 : Math.PI)) * 0.05;
+    return out;
+  }
+
+  public getGrabWingTipWorld(side: 'left' | 'right', out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    const anchor = side === 'left' ? this.grabTipAnchorLeft : this.grabTipAnchorRight;
+    return anchor.getWorldPosition(out);
+  }
+
+  public triggerStarryEyes(durationSec = 1.0): void {
+    this.starryDuration = durationSec;
+    this.starryTimer = durationSec;
+    this.triggerBounce(1.35);
+  }
+
   public setEyeStyle(style: EyeStyle3D): void {
     this.eyeStyle = style;
   }
@@ -897,6 +1099,7 @@ export class MephistoCharacter3D {
 
   public triggerCaw(durationSec = 0.72): void {
     this.cawTimer = durationSec;
+    this.starryTimer = 0;
     this.triggerBounce(3.0);
   }
 
@@ -977,22 +1180,48 @@ export class MephistoCharacter3D {
     this.bounceVel += acc * dt;
     this.bouncePos += this.bounceVel * dt;
 
-    const breath = Math.sin(this.elapsed * 2.4) * 0.015;
-    const scaleY = 1 + breath + this.bouncePos * 0.14;
+    const breathSpeed = this.behaviorState === 'sleep' ? 1.15 : 2.4;
+    const breathAmp = this.behaviorState === 'sleep' ? 0.024 : 0.015;
+    const breath = Math.sin(this.elapsed * breathSpeed) * breathAmp;
+
+    const grabTarget = this.behaviorState === 'grabbed' ? 1 : 0;
+    const sleepTarget = this.behaviorState === 'sleep' ? 1 : 0;
+    const stateLerp = 1 - Math.exp(-12 * dt);
+    this.grabLiftCur += (grabTarget - this.grabLiftCur) * stateLerp;
+    this.sleepSquashCur += (sleepTarget - this.sleepSquashCur) * stateLerp;
+
+    const scaleY =
+      (1 + breath + this.bouncePos * 0.14) * (1 - 0.11 * this.sleepSquashCur);
     const scaleXZ = 1 / Math.sqrt(Math.max(0.78, scaleY));
 
-    if (this.happyBoost > 0) {
+    // Squeeze torso slimmer & elongate taller when grabbed around the middle (head stays round!)
+    const g = this.grabLiftCur;
+    this.torsoMesh.scale.set(1 - 0.19 * g, 1 + 0.22 * g, 1 - 0.15 * g);
+    this.collarMesh.position.set(0, 0.85 + 0.185 * g, 0.015);
+    this.collarMesh.scale.set(1 - 0.10 * g, 1, 1 - 0.08 * g);
+    this.shoulderAnchorLeft.position.set(-(0.39 - 0.075 * g), 0.72 + 0.14 * g, 0.05);
+    this.shoulderAnchorRight.position.set(0.39 - 0.075 * g, 0.72 + 0.14 * g, 0.05);
+
+    if (this.happyBoost > 0 && this.behaviorState !== 'happy') {
       this.happyBoost = Math.max(0, this.happyBoost - dt * 0.55);
       this.petWigglePhase += dt * 9.5;
+    } else if (this.behaviorState === 'happy') {
+      this.happyBoost = 0.85;
+      this.petWigglePhase += dt * 6.5;
     }
     const petFactor = THREE.MathUtils.clamp(this.happyBoost, 0, 1);
 
-    // 2. Smooth body scoot & subtle kurocat-style asymmetrical stance toward the mouse side
+    // 2. Smooth body scoot & subtle stance
     const scootRate = 1 - Math.exp(-10 * dt);
     this.scootCurX += (this.scootTargetX - this.scootCurX) * scootRate;
     this.scootCurYaw += (this.scootTargetYaw - this.scootCurYaw) * scootRate;
 
-    const asym = this.faceMood === 'privacy' ? 0 : this.idleAsymBlend;
+    const asym =
+      this.faceMood === 'privacy' ||
+      this.behaviorState === 'sleep' ||
+      this.behaviorState === 'grabbed'
+        ? 0
+        : this.idleAsymBlend;
     const mSign = this.idleMouseSign; // -1 when mouse is on viewer-left
 
     // 3. Beak peck envelope
@@ -1010,43 +1239,76 @@ export class MephistoCharacter3D {
     this.peckDipY += (this.peckDipYTarget - this.peckDipY) * peckRate;
     this.peckFwdZ += (this.peckFwdZTarget - this.peckFwdZ) * peckRate;
 
+    const singSway =
+      this.behaviorState === 'sing' ? Math.sin(this.elapsed * 6.2) * 0.065 : 0;
+    const grabSwayX =
+      this.behaviorState === 'grabbed' ? Math.sin(this.elapsed * 5.0) * 0.08 : 0;
+    const grabTiltZ =
+      this.behaviorState === 'grabbed' ? Math.cos(this.elapsed * 5.0) * 0.09 : 0;
+    const dizzySwayZ =
+      this.behaviorState === 'dizzy' ? Math.sin(this.elapsed * 4.5) * 0.13 : 0;
+    const dizzySwayX =
+      this.behaviorState === 'dizzy' ? Math.cos(this.elapsed * 4.5) * 0.08 : 0;
+
     this.rigGroup.scale.set(scaleXZ, scaleY, scaleXZ);
     this.rigGroup.position.set(
-      this.scootCurX,
-      Math.max(-0.06, this.bouncePos * 0.10) + this.peckDipY * 0.30,
+      this.scootCurX + grabSwayX,
+      Math.max(-0.06, this.bouncePos * 0.10) +
+        this.peckDipY * 0.30 +
+        this.grabLiftCur * 0.38 -
+        this.sleepSquashCur * 0.035,
       this.peckFwdZ * 0.55
     );
-    // Subtle torso turn toward the mouse shoulder while head counter-turns & tilts back at viewer
-    const idleTorsoYaw = mSign * 0.13 * asym;
+    const idleTorsoYaw = mSign * 0.10 * asym;
     this.rigGroup.rotation.set(
-      this.peckPitch * 0.36,
+      this.peckPitch * 0.36 + dizzySwayX,
       idleTorsoYaw + this.scootCurYaw * 0.50 + this.peckYaw * 0.35,
-      -this.scootCurX * 0.12 + Math.sin(this.petWigglePhase) * 0.055 * petFactor
+      -this.scootCurX * 0.12 +
+        Math.sin(this.petWigglePhase) * 0.055 * petFactor +
+        singSway +
+        grabTiltZ +
+        dizzySwayZ
     );
 
-    // 4. Responsive eye gaze + cocked head attitude
+    // 4. Responsive eye gaze + state-specific head attitude
     const gazeRate = 1 - Math.exp(-12 * dt);
     const activeGazeX = this.faceMood === 'privacy' ? 0 : this.gazeTargetX;
     const activeGazeY = this.faceMood === 'privacy' ? 0.15 : this.gazeTargetY;
     this.gazeCurX += (activeGazeX - this.gazeCurX) * gazeRate;
     this.gazeCurY += (activeGazeY - this.gazeCurY) * gazeRate;
 
+    const singHeadPitch = this.behaviorState === 'sing' ? -0.22 : 0;
+    const sleepHeadPitch = this.behaviorState === 'sleep' ? 0.22 : 0;
+    const angryHeadPitch = this.behaviorState === 'angry' ? 0.07 : 0;
+
     this.headGroup.position.set(
       0,
-      0.84 + this.peckDipY * 0.42 - petFactor * 0.025,
-      0.015 + this.peckFwdZ * 0.40
+      0.84 +
+        0.185 * g +
+        this.peckDipY * 0.42 -
+        petFactor * 0.025 -
+        this.sleepSquashCur * 0.04,
+      0.015 + this.peckFwdZ * 0.40 + this.sleepSquashCur * 0.03
     );
-    // Counter-turn head toward camera + aloof cocked tilt ("歪头斜睨")
-    const idleHeadPitch = 0.035 * asym;
-    const idleHeadYaw = -mSign * 0.11 * asym;
-    const idleHeadRoll = mSign * 0.075 * asym;
+    const idleHeadPitch = 0.03 * asym;
+    const idleHeadYaw = -mSign * 0.09 * asym;
+    const idleHeadRoll = mSign * 0.065 * asym;
     this.headGroup.rotation.set(
-      idleHeadPitch + this.peckPitch * 0.58 - petFactor * 0.07,
+      idleHeadPitch +
+        singHeadPitch +
+        sleepHeadPitch +
+        angryHeadPitch +
+        this.peckPitch * 0.58 -
+        petFactor * 0.07,
       idleHeadYaw + this.peckYaw * 0.60,
-      idleHeadRoll + Math.sin(this.petWigglePhase) * 0.11 * petFactor
+      idleHeadRoll +
+        Math.sin(this.petWigglePhase) * 0.11 * petFactor +
+        singSway * 0.9 -
+        this.sleepSquashCur * 0.08 +
+        dizzySwayZ * 0.8
     );
 
-    // Springy secondary motion on the sharp 3-feather crown tuft
+    // Springy secondary motion on the 3-feather crown tuft
     const tuftFlutter =
       -this.bounceVel * 0.028 -
       this.peckPitch * 0.18 +
@@ -1055,7 +1317,7 @@ export class MephistoCharacter3D {
     this.tuftGroup.rotation.z = tuftFlutter;
     this.tuftGroup.rotation.x = this.bouncePos * 0.12;
 
-    // 3-pointed fan tail sweeps out opposite the reaching mouse wing to balance the silhouette
+    // 3-pointed fan tail
     this.tailGroup.position.x = -mSign * 0.16 * asym;
     this.tailGroup.rotation.set(
       0.32 + Math.sin(this.elapsed * 2.6) * 0.035 + petFactor * 0.15 * Math.sin(this.elapsed * 14),
@@ -1063,7 +1325,40 @@ export class MephistoCharacter3D {
       -mSign * 0.12 * asym
     );
 
-    // 5. Natural blinking
+    // 5. Toggle & animate 3D state props
+    const showProps = this.faceMood !== 'privacy';
+    this.angryBadge.visible = showProps && this.behaviorState === 'angry';
+    if (this.angryBadge.visible) {
+      const pulse = 0.27 + Math.sin(this.elapsed * 9.0) * 0.022;
+      this.angryBadge.scale.setScalar(pulse);
+    }
+
+    this.singMicRig.group.visible = showProps && this.behaviorState === 'sing';
+    if (this.singMicRig.group.visible) {
+      this.singMicRig.notes.forEach((sp, idx) => {
+        const phase = this.elapsed * 3.4 + idx * 1.9;
+        sp.position.y = sp.userData.baseY + ((phase % 2.4) / 2.4) * 0.22;
+        sp.position.x = sp.userData.baseX + Math.sin(phase * 1.6) * 0.04;
+      });
+    }
+
+    this.grabHandsGroup.visible = showProps && this.behaviorState === 'grabbed';
+
+    this.dizzyHaloGroup.visible = showProps && this.behaviorState === 'dizzy';
+    if (this.dizzyHaloGroup.visible) {
+      this.dizzyPhase += dt * 4.8;
+      this.dizzyHaloGroup.rotation.y = -this.dizzyPhase * 0.9;
+    }
+
+    this.sleepZzzRig.group.visible = showProps && this.behaviorState === 'sleep';
+    if (this.sleepZzzRig.group.visible) {
+      this.sleepZzzRig.sprites.forEach((sp, idx) => {
+        const bob = Math.sin(this.elapsed * 2.2 - idx * 0.9) * 0.025;
+        sp.position.y = sp.userData.baseY + bob;
+      });
+    }
+
+    // 6. Natural blinking
     this.blinkTimer -= dt;
     if (this.blinkTimer <= 0) {
       this.blinkDuration = 0.15;
@@ -1077,22 +1372,49 @@ export class MephistoCharacter3D {
       this.blinkAmount = 0;
     }
 
-    // 6. Beak open on caw ("嘎！")
+    // 7. Beak open on caw ("嘎！"), singing, or startled grab
     if (this.cawTimer > 0) {
       this.cawTimer -= dt;
       const wave = Math.sin(this.cawTimer * 18) * 0.5 + 0.5;
       this.cawOpenAmount += (0.50 + wave * 0.22 - this.cawOpenAmount) * (1 - Math.exp(-24 * dt));
+    } else if (this.behaviorState === 'sing') {
+      const singWave = 0.42 + (Math.sin(this.elapsed * 11.0) * 0.5 + 0.5) * 0.28;
+      this.cawOpenAmount += (singWave - this.cawOpenAmount) * (1 - Math.exp(-20 * dt));
+    } else if (this.behaviorState === 'grabbed') {
+      this.cawOpenAmount += (0.34 - this.cawOpenAmount) * (1 - Math.exp(-18 * dt));
     } else {
       this.cawOpenAmount += (0 - this.cawOpenAmount) * (1 - Math.exp(-16 * dt));
     }
     this.lowerBeakPivot.rotation.x = this.cawOpenAmount;
 
-    // 7. Update facial expression canvas
-    let activeFaceMood: FaceMood3D = this.faceMood;
-    if (this.faceMood !== 'privacy') {
-      if (petFactor > 0.25) activeFaceMood = 'happy';
-      else if (this.cawTimer > 0) activeFaceMood = 'caw';
+    // 8. Smooth eyelid transition & facial expression canvas redraw
+    const lidTargets = this.getEyelidTargets(this.behaviorState);
+    const lidLerp = 1 - Math.exp(-15 * dt);
+    this.lidDropCur += (lidTargets.drop - this.lidDropCur) * lidLerp;
+    this.lidTiltCur += (lidTargets.tilt - this.lidTiltCur) * lidLerp;
+
+    if (this.starryTimer > 0) {
+      this.starryTimer = Math.max(0, this.starryTimer - dt);
     }
+    let starryAlpha = 0;
+    if (this.behaviorState === 'starry') {
+      starryAlpha = 1.0;
+    } else if (this.starryTimer > 0) {
+      const norm = this.starryTimer / Math.max(0.1, this.starryDuration);
+      // Full brightness briefly, then smoothly dims & fades out over the 1s window
+      starryAlpha = norm > 0.78 ? 1.0 : Math.pow(norm / 0.78, 1.35);
+    }
+
+    let activeFaceMood: FaceMood3D =
+      this.behaviorState === 'starry' ? 'idle' : this.behaviorState;
+    if (this.faceMood === 'privacy') {
+      activeFaceMood = 'privacy';
+    } else if (petFactor > 0.25) {
+      activeFaceMood = 'happy';
+    } else if (this.cawTimer > 0) {
+      activeFaceMood = 'caw';
+    }
+
     this.pupilRoundness +=
       (this.pupilRoundnessTarget - this.pupilRoundness) * (1 - Math.exp(-14 * dt));
     this.faceCanvas.redraw(
@@ -1101,7 +1423,12 @@ export class MephistoCharacter3D {
       this.gazeCurY,
       this.blinkAmount,
       this.eyeStyle,
-      this.pupilRoundness
+      this.pupilRoundness,
+      this.lidDropCur,
+      this.lidTiltCur,
+      this.dizzyPhase,
+      this.elapsed,
+      starryAlpha
     );
   }
 }

@@ -18,6 +18,17 @@ export type KeyboardOrientation = 'viewer' | 'mephisto';
 export type RenderMode = '3d' | '2d';
 export type EyeStyle3D = 'original' | 'ruby';
 
+export type BehaviorState3D =
+  | 'idle'
+  | 'work'
+  | 'starry'
+  | 'sing'
+  | 'sleep'
+  | 'angry'
+  | 'happy'
+  | 'grabbed'
+  | 'dizzy';
+
 export type CanvasTheme = 'light' | 'dark';
 
 export type KeyboardLayoutId = '65' | '98' | '108' | 'macbook';

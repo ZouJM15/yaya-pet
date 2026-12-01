@@ -3,6 +3,7 @@ import { Mephisto2DController, MOOD_LIST_2D } from './pet2d';
 import { formatKeyBubbleLabel, normalizeKeyCode3D } from './scene3d/keyboardData';
 import { MephistoScene3D } from './scene3d/MephistoScene3D';
 import type {
+  BehaviorState3D,
   CanvasTheme,
   EyeStyle3D,
   ControlTabId,
@@ -39,11 +40,23 @@ const PECK_LABELS: Record<PeckMode, string> = {
 
 const MAX_CUSTOM_PECK_KEYS = 3;
 
+const BEHAVIOR_PREVIEW_ITEMS: { id: BehaviorState3D; title: string; desc: string }[] = [
+  { id: 'idle', title: 'S1 待机放空', desc: '红眼 + 最圆大黑瞳（松弛呆萌）' },
+  { id: 'work', title: 'S1b 认真工作', desc: '同尺寸大黑瞳 + 微压半睑监工眼' },
+  { id: 'angry', title: 'S4 生气 / 起床气', desc: '同尺寸大黑瞳 + 斜切凶眼 + 💢' },
+  { id: 'sing', title: 'S2 待机独唱', desc: '复古立麦 + 仰头张喙欢唱 ♪' },
+  { id: 'sleep', title: 'S3 深度睡眠', desc: '缩脖趴低呼吸 + 安睡眼 + Zzz' },
+  { id: 'happy', title: 'S5 摸头哄好', desc: '大圆瞳星星眼 ✦ + 歪头消气' },
+  { id: 'grabbed', title: 'S6 长按双手捧起', desc: '左右圆润白手套捧起悬空扑腾' },
+  { id: 'dizzy', title: 'S7 摇晕眩晕', desc: '旋转蚊香眼 @_@ + 头顶转星星' },
+];
+
 class MephistoApp {
   private readonly isTauri = '__TAURI_INTERNALS__' in window;
 
   private renderMode: RenderMode = '3d';
-  private eyeStyle: EyeStyle3D = new URLSearchParams(location.search).get('eyes') === 'ruby' ? 'ruby' : 'original';
+  private eyeStyle: EyeStyle3D = 'ruby';
+  private previewBehavior: BehaviorState3D = 'idle';
   private canvasTheme: CanvasTheme = 'light';
   private layoutId: KeyboardLayoutId = '98';
   private orientation: KeyboardOrientation = 'mephisto';
@@ -117,6 +130,7 @@ class MephistoApp {
               敲键盘 · 摸乌鸦头 · 双击嘎叫 · 拖拽 360°
             </div>
             <div class="stage-quick-pills">
+              <button class="stage-pill" id="btn-open-lookbook">📸 8状态定妆照</button>
               <button class="stage-pill" id="btn-auto-demo">
                 <span class="pill-dot"></span>自动演示
               </button>
@@ -170,6 +184,10 @@ class MephistoApp {
               <span class="row-label">2D 表情</span>
               <div class="chip-group" id="mood-2d-group"></div>
             </div>
+            <div class="pane-row" id="state-3d-row">
+              <span class="row-label">状态预览</span>
+              <div class="chip-group" id="state-3d-group"></div>
+            </div>
             <div class="pane-row" id="eyes-3d-row">
               <span class="row-label">3D 眼睛</span>
               <div class="chip-group">
@@ -178,7 +196,7 @@ class MephistoApp {
               </div>
               <label class="pupil-control hidden" id="pupil-control">
                 瞳孔　细长
-                <input id="pupil-roundness" type="range" min="0" max="100" value="55" aria-label="瞳孔圆润程度" />
+                <input id="pupil-roundness" type="range" min="0" max="100" value="100" aria-label="瞳孔圆润程度" />
                 圆
               </label>
             </div>
@@ -284,7 +302,33 @@ class MephistoApp {
     this.scene3D.setCustomPeckKeys(this.customPeckKeys);
     this.scene3D.setCanvasTheme(this.canvasTheme);
     this.scene3D.setEyeStyle(this.eyeStyle);
-    if (this.eyeStyle === 'ruby') this.activeTab = 'interact';
+    this.scene3D.setPupilRoundness(1.0);
+
+    const stateGroup = document.getElementById('state-3d-group')!;
+    for (const item of BEHAVIOR_PREVIEW_ITEMS) {
+      const btn = document.createElement('button');
+      btn.className = 'chip-btn mini' + (item.id === this.previewBehavior ? ' active' : '');
+      btn.dataset.state3d = item.id;
+      btn.textContent = item.title;
+      btn.title = item.desc;
+      btn.addEventListener('click', () => {
+        this.previewBehavior = item.id;
+        this.scene3D.setPreviewBehavior(item.id, false);
+        this.syncUIState();
+      });
+      stateGroup.appendChild(btn);
+    }
+
+    const params = new URLSearchParams(location.search);
+    const urlState = params.get('state') as BehaviorState3D | null;
+    if (urlState && BEHAVIOR_PREVIEW_ITEMS.some((i) => i.id === urlState)) {
+      this.previewBehavior = urlState;
+      this.scene3D.setPreviewBehavior(urlState, true);
+      this.activeTab = 'interact';
+    }
+    if (params.get('lookbook')) {
+      window.setTimeout(() => this.openLookbookModal(params.get('lookbook') || 'all'), 180);
+    }
 
     this.pet2D = new Mephisto2DController(stage2DHost, {
       onSpeak: (text, ms) => this.speak(text, ms),
@@ -310,6 +354,10 @@ class MephistoApp {
   }
 
   private bindControls(): void {
+    document.getElementById('btn-open-lookbook')!.addEventListener('click', () => {
+      this.openLookbookModal('all');
+    });
+
     document.querySelectorAll<HTMLButtonElement>('[data-eyes]').forEach((button) => {
       button.addEventListener('click', () => {
         this.eyeStyle = button.dataset.eyes as EyeStyle3D;
@@ -532,7 +580,11 @@ class MephistoApp {
     this.renderCustomPeckUI();
 
     document.getElementById('mood-2d-row')!.classList.toggle('hidden', this.renderMode !== '2d');
+    document.getElementById('state-3d-row')!.classList.toggle('hidden', this.renderMode !== '3d');
     document.getElementById('eyes-3d-row')!.classList.toggle('hidden', this.renderMode !== '3d');
+    document.querySelectorAll<HTMLButtonElement>('[data-state3d]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.state3d === this.previewBehavior);
+    });
     document.getElementById('pupil-control')!.classList.toggle('hidden', this.eyeStyle !== 'ruby');
     document.querySelectorAll<HTMLButtonElement>('[data-eyes]').forEach((button) => {
       button.classList.toggle('active', button.dataset.eyes === this.eyeStyle);
@@ -557,6 +609,60 @@ class MephistoApp {
         : PECK_LABELS[this.peckMode];
     const privStr = this.privacyMode ? ' · 隐私捂眼中' : '';
     this.statusSummaryEl.textContent = `${modeStr} · ${LAYOUT_LABELS[this.layoutId]} · ${THEME_LABELS[this.keycapTheme]} · ${orientStr} · 啄键: ${peckStr}${privStr}`;
+  }
+
+  private openLookbookModal(filter: string): void {
+    document.getElementById('lookbook-overlay')?.remove();
+    const items =
+      filter === 'group1'
+        ? BEHAVIOR_PREVIEW_ITEMS.slice(0, 4)
+        : filter === 'group2'
+        ? BEHAVIOR_PREVIEW_ITEMS.slice(4, 8)
+        : BEHAVIOR_PREVIEW_ITEMS;
+
+    const snaps = this.scene3D.renderLookbookSnapshots(items.map((i) => i.id));
+    const overlay = document.createElement('div');
+    overlay.id = 'lookbook-overlay';
+    overlay.className = `lookbook-overlay cols-${items.length === 4 ? '2' : '4'}`;
+    overlay.innerHTML = `
+      <div class="lookbook-panel">
+        <div class="lookbook-header">
+          <div>
+            <strong>梅菲斯特 3D 行为状态定妆照预览</strong>
+            <span>点击任意卡片可在 3D 舞台中实时 360° 查看该状态</span>
+          </div>
+          <button class="lookbook-close" id="btn-close-lookbook">✕ 关闭返回 3D</button>
+        </div>
+        <div class="lookbook-grid">
+          ${items
+            .map(
+              (it) => `
+            <div class="lookbook-card" data-pick-state="${it.id}">
+              <img src="${snaps[it.id]}" alt="${it.title}" />
+              <div class="lookbook-meta">
+                <strong>${it.title}</strong>
+                <span>${it.desc}</span>
+              </div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+
+    overlay.querySelector('#btn-close-lookbook')!.addEventListener('click', () => overlay.remove());
+    overlay.querySelectorAll<HTMLElement>('[data-pick-state]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const st = card.dataset.pickState as BehaviorState3D;
+        this.previewBehavior = st;
+        this.activeTab = 'interact';
+        this.scene3D.setPreviewBehavior(st, false);
+        this.syncUIState();
+        overlay.remove();
+      });
+    });
   }
 
   private renderCustomPeckUI(): void {

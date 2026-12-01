@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type {
+  BehaviorState3D,
   CanvasTheme,
   EyeStyle3D,
   KeyboardLayoutId,
@@ -215,6 +216,7 @@ export class MephistoScene3D {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
+      preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -521,6 +523,99 @@ export class MephistoScene3D {
 
   public setPupilRoundness(value: number): void {
     this.character.setPupilRoundness(value);
+  }
+
+  public setPreviewBehavior(state: BehaviorState3D, instant = false): void {
+    this.character.setBehaviorState(state, instant);
+    this.peripherals.setKeyPressed('KeyF', state === 'work');
+    if (state === 'work') {
+      const kPos = this.peripherals.getKeyWorldTop('KeyF', new THREE.Vector3());
+      if (kPos) {
+        this.rightWingState.mode = 'type';
+        this.rightWingState.targetTip.copy(kPos).add(new THREE.Vector3(0, 0.032, 0));
+        this.rightWingState.holdTimer = instant ? 999 : 2.5;
+        if (instant) this.rightWingState.curTip.copy(this.rightWingState.targetTip);
+      }
+    } else {
+      this.leftWingState.holdTimer = 0;
+      this.rightWingState.holdTimer = 0;
+    }
+
+    if (instant) {
+      this.peripherals.update(0.2);
+      this.character.update(0.016);
+      this.updateWings(1.0);
+      this.updateWings(1.0);
+    }
+  }
+
+  /**
+   * Renders crisp studio portrait PNG data URLs for all 8 candidate behavior states
+   * from an identical close-up camera angle so they can be compared side-by-side.
+   */
+  public renderLookbookSnapshots(
+    states: BehaviorState3D[]
+  ): Record<BehaviorState3D, string> {
+    const prevState = this.character.getBehaviorState();
+    const prevW = Math.max(1, this.container.clientWidth);
+    const prevH = Math.max(1, this.container.clientHeight);
+
+    const snapW = 800;
+    const snapH = 640;
+    const snapCam = new THREE.PerspectiveCamera(32, snapW / snapH, 0.1, 40);
+    const target = new THREE.Vector3(0.0, 1.02, -0.08);
+    snapCam.position.set(0.0, 2.76, 4.48);
+    snapCam.lookAt(target);
+
+    const prevPr = this.renderer.getPixelRatio();
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(snapW, snapH, false);
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = snapW;
+    outCanvas.height = snapH;
+    const ctx = outCanvas.getContext('2d')!;
+
+    const results = {} as Record<BehaviorState3D, string>;
+    for (const st of states) {
+      if (st === 'grabbed') {
+        target.set(0.0, 1.30, -0.10);
+        snapCam.position.set(0.0, 3.08, 4.86);
+      } else {
+        target.set(0.0, 1.02, -0.08);
+        snapCam.position.set(0.0, 2.76, 4.48);
+      }
+      snapCam.lookAt(target);
+
+      this.setPreviewBehavior(st, true);
+      this.renderer.render(this.scene, snapCam);
+
+      const grad = ctx.createRadialGradient(
+        snapW * 0.5,
+        snapH * 0.38,
+        20,
+        snapW * 0.5,
+        snapH * 0.48,
+        snapW * 0.65
+      );
+      grad.addColorStop(0, '#f4f6fa');
+      grad.addColorStop(0.58, '#e6e9f1');
+      grad.addColorStop(1, '#d6dbe6');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, snapW, snapH);
+      ctx.drawImage(this.renderer.domElement, 0, 0, snapW, snapH);
+
+      results[st] = outCanvas.toDataURL('image/png');
+    }
+
+    // Restore live viewport & state cleanly
+    this.peripherals.setKeyPressed('KeyF', false);
+    this.renderer.setPixelRatio(prevPr);
+    this.renderer.setSize(prevW, prevH);
+    this.setPreviewBehavior(prevState, true);
+    this.renderer.render(this.scene, this.camera);
+
+    return results;
   }
 
   public setPeckMode(mode: PeckMode): void {
@@ -882,6 +977,14 @@ export class MephistoScene3D {
         // Raise BOTH wings around the collar to snugly cover BOTH eyes (🙈 没眼看!)
         st.mode = 'privacy';
         this.character.getPrivacyWingTipWorld(side, st.targetTip);
+        st.strikePhase = 0;
+      } else if (this.character.getBehaviorState() === 'grabbed') {
+        st.mode = 'type';
+        this.character.getGrabWingTipWorld(side, st.targetTip);
+        st.strikePhase = 0;
+      } else if (this.character.getBehaviorState() === 'sing') {
+        st.mode = 'type';
+        this.character.getSingWingTipWorld(side, st.targetTip);
         st.strikePhase = 0;
       } else {
         if (st.holdTimer > 0) {
