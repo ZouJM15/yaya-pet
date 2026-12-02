@@ -94,6 +94,12 @@ export class WingMesh3D {
     this.mesh.name = `MephistoWing_${side}`;
   }
 
+  public setColor(hex: string, sheenColor: THREE.Color): void {
+    const mat = this.mesh.material as THREE.MeshPhysicalMaterial;
+    mat.color.set(hex);
+    mat.sheenColor.copy(sheenColor);
+  }
+
   private evalCubic(t: number, out: THREE.Vector3): void {
     const u = 1 - t;
     const tt = t * t;

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type {
+  CustomKeyboardColors,
+  KeyboardColorVariant,
   KeyboardLayoutId,
   KeyboardOrientation,
   KeycapThemeId,
@@ -31,65 +33,67 @@ interface KeyPalette {
   mouseSeam: string;
 }
 
-const PALETTES: Record<KeycapThemeId, KeyPalette> = {
-  sylus: {
-    // Dark graphite case anchors the dark crow; milk-white caps; ONE accent hue (ruby), no pink
-    caseColor: 0x2b2d35,
-    plateColor: 0x1d1f25,
-    accentStrip: 0xd62840,
-    alphaBg: '#f3f2ef',
+function contrastText(hex: string): string {
+  const c = new THREE.Color(hex);
+  const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  return lum > 0.56 ? '#24262e' : '#f4f5fa';
+}
+
+function buildCustomPalette(c: CustomKeyboardColors): KeyPalette {
+  const accentNum = new THREE.Color(c.primaryBg).getHex();
+  return {
+    caseColor: new THREE.Color(c.caseColor).getHex(),
+    plateColor: 0x20222a,
+    accentStrip: accentNum,
+    alphaBg: c.alphaBg,
+    alphaFg: contrastText(c.alphaBg),
+    modBg: c.modBg,
+    modFg: contrastText(c.modBg),
+    primaryBg: c.primaryBg,
+    primaryFg: contrastText(c.primaryBg),
+    wasdBg: c.wasdBg,
+    wasdFg: contrastText(c.wasdBg),
+    spaceBg: c.spaceBg,
+    activeEmissive: accentNum,
+    mouseBody: new THREE.Color(c.alphaBg).getHex(),
+    mouseWheel: accentNum,
+    mouseSeam: 'rgba(68, 72, 86, 0.44)',
+  };
+}
+
+function buildKeyPalette(
+  accentHex: string,
+  variant: KeyboardColorVariant,
+  warmBase = false
+): KeyPalette {
+  const accentNum = new THREE.Color(accentHex).getHex();
+  const alphaBg = warmBase ? '#f3efe6' : '#f3f2ef';
+  const isContrast = variant === 'contrast';
+  const lum = (() => {
+    const c = new THREE.Color(accentHex);
+    return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  })();
+  const primaryFg = lum > 0.65 ? '#24262e' : '#ffffff';
+  const wasdFg = lum > 0.65 ? '#b37412' : accentHex;
+  return {
+    caseColor: isContrast ? 0x323540 : 0x2c2f38,
+    plateColor: 0x20222a,
+    accentStrip: accentNum,
+    alphaBg,
     alphaFg: '#24262e',
-    modBg: '#e4e3ea',
-    modFg: '#353844',
-    primaryBg: '#d62840',
-    primaryFg: '#ffffff',
-    wasdBg: '#f3f2ef',
-    wasdFg: '#c8223a',
-    spaceBg: '#f3f2ef',
-    activeEmissive: 0xc8223a,
-    mouseBody: 0xf2f1ee,
-    mouseWheel: 0xc43045,
-    mouseSeam: 'rgba(68, 72, 86, 0.42)',
-  },
-  obsidian: {
-    // Clean milk-white alphas + sleek charcoal outer modifiers + crimson accents (红白 + 少量深色)
-    caseColor: 0x323540,
-    plateColor: 0x22252e,
-    accentStrip: 0xd62840,
-    alphaBg: '#f2f1ee',
-    alphaFg: '#22242c',
-    modBg: '#414452',
-    modFg: '#f2f3f8',
-    primaryBg: '#d4273f',
-    primaryFg: '#ffffff',
-    wasdBg: '#f2f1ee',
-    wasdFg: '#c8223a',
-    spaceBg: '#f2f1ee',
-    activeEmissive: 0xc8223a,
-    mouseBody: 0xf2f1ee,
-    mouseWheel: 0xc43045,
+    modBg: isContrast ? '#414452' : warmBase ? '#e4dfd4' : '#e4e3ea',
+    modFg: isContrast ? '#f2f3f8' : '#353844',
+    primaryBg: accentHex,
+    primaryFg,
+    wasdBg: alphaBg,
+    wasdFg,
+    spaceBg: alphaBg,
+    activeEmissive: accentNum,
+    mouseBody: warmBase ? 0xf3f0e8 : 0xf2f1ee,
+    mouseWheel: isContrast ? 0x5c606d : accentNum,
     mouseSeam: 'rgba(68, 72, 86, 0.44)',
-  },
-  retro: {
-    // Reference-inspired warm milk-white + slate modifiers + warm amber-orange
-    caseColor: 0x2c2f38,
-    plateColor: 0x22242c,
-    accentStrip: 0xea862c,
-    alphaBg: '#f3efe6',
-    alphaFg: '#25272e',
-    modBg: '#e4dfd4',
-    modFg: '#2e3038',
-    primaryBg: '#ea862c',
-    primaryFg: '#ffffff',
-    wasdBg: '#ea862c',
-    wasdFg: '#ffffff',
-    spaceBg: '#f3efe6',
-    activeEmissive: 0xd06d18,
-    mouseBody: 0xf3f0e8,
-    mouseWheel: 0x5c606d,
-    mouseSeam: 'rgba(68, 72, 86, 0.44)',
-  },
-};
+  };
+}
 
 interface KeycapRuntime {
   spec: KeySpec3D;
@@ -153,11 +157,11 @@ function getKeycapLegendTexture(
   label: string,
   fgHex: string,
   isSpace: boolean,
-  theme: KeycapThemeId,
+  accentHex: string,
   widthRatio: number
 ): THREE.CanvasTexture | null {
   if (!isSpace && !label) return null;
-  const key = `${theme}|${fgHex}|${label}|${isSpace ? 'sp' : 'k'}|${widthRatio.toFixed(1)}`;
+  const key = `${accentHex}|${fgHex}|${label}|${isSpace ? 'sp' : 'k'}|${widthRatio.toFixed(1)}`;
   const cached = legendTextureCache.get(key);
   if (cached) return cached;
 
@@ -171,8 +175,7 @@ function getKeycapLegendTexture(
 
   if (isSpace) {
     // Whisper-thin elegant designer accent line on spacebar
-    const barColor = theme === 'retro' ? '#ea862c' : '#d62840';
-    ctx.fillStyle = barColor;
+    ctx.fillStyle = accentHex;
     const bw = cw * 0.22;
     const bh = 6;
     ctx.beginPath();
@@ -284,7 +287,11 @@ export class KeyboardMouse3D {
 
   private layoutId: KeyboardLayoutId = '98';
   private orientation: KeyboardOrientation = 'mephisto';
-  private themeId: KeycapThemeId = 'sylus';
+  private themeId: KeycapThemeId = 'retro';
+  private colorVariant: KeyboardColorVariant = 'light';
+  private followAccentHex: string | null = null;
+  private customColorsKey = '';
+  private activePalette: KeyPalette = buildKeyPalette('#ea862c', 'light', true);
 
   private keycaps = new Map<string, KeycapRuntime>();
   private kbAoMesh: THREE.Mesh | null = null;
@@ -352,9 +359,34 @@ export class KeyboardMouse3D {
     this.applyOrientation();
   }
 
-  public setTheme(theme: KeycapThemeId): void {
-    if (this.themeId === theme) return;
+  public setTheme(
+    theme: KeycapThemeId,
+    variant: KeyboardColorVariant = this.colorVariant,
+    followAccentHex: string | null = this.followAccentHex,
+    customColors: CustomKeyboardColors | null = null
+  ): void {
+    const nextCustomKey = customColors ? JSON.stringify(customColors) : '';
+    if (
+      this.themeId === theme &&
+      this.colorVariant === variant &&
+      this.followAccentHex === followAccentHex &&
+      this.customColorsKey === nextCustomKey
+    ) {
+      return;
+    }
     this.themeId = theme;
+    this.colorVariant = variant;
+    this.followAccentHex = followAccentHex;
+    this.customColorsKey = nextCustomKey;
+    if (customColors) {
+      this.activePalette = buildCustomPalette(customColors);
+    } else if (followAccentHex) {
+      this.activePalette = buildKeyPalette(followAccentHex, variant, false);
+    } else if (theme === 'retro') {
+      this.activePalette = buildKeyPalette('#ea862c', variant, true);
+    } else {
+      this.activePalette = buildKeyPalette('#d62840', variant, false);
+    }
     this.rebuildKeyboard();
     this.applyMousePalette();
     this.applyOrientation();
@@ -365,7 +397,7 @@ export class KeyboardMouse3D {
       if (accent === 'primary') {
         return { bg: pal.primaryBg, fg: pal.primaryFg };
       }
-      if (this.themeId === 'sylus') {
+      if (this.colorVariant === 'light') {
         return { bg: '#fafafe', fg: '#333642' };
       }
       return { bg: '#262832', fg: '#eff1f7' };
@@ -408,7 +440,7 @@ export class KeyboardMouse3D {
     this.keycaps.clear();
 
     const spec: KeyboardLayoutSpec = KEYBOARD_LAYOUTS[this.layoutId];
-    const pal = PALETTES[this.themeId];
+    const pal = this.activePalette;
     const u = spec.unitSize * 0.72;
     const isMac = Boolean(spec.isMacBook);
 
@@ -519,7 +551,7 @@ export class KeyboardMouse3D {
       capMesh.receiveShadow = true;
       keyGroup.add(capMesh);
 
-      const legendTex = getKeycapLegendTexture(k.label, fg, k.accent === 'space', this.themeId, k.w);
+      const legendTex = getKeycapLegendTexture(k.label, fg, k.accent === 'space', pal.primaryBg, k.w);
       if (legendTex) {
         const topScale = isMac ? 0.86 : 0.78;
         const decalGeo = new THREE.PlaneGeometry(kw * topScale, kd * topScale);
@@ -560,7 +592,7 @@ export class KeyboardMouse3D {
    * - Delicate slim scroll wheel nestled cleanly in a tiny recessed slot
    */
   private buildMouse(): void {
-    const pal = PALETTES[this.themeId];
+    const pal = this.activePalette;
     this.mouseMoveGroup.scale.setScalar(0.80);
 
     // Cloud-soft contact AO shadow right beneath the pebble mouse
@@ -656,7 +688,7 @@ export class KeyboardMouse3D {
   }
 
   private applyMousePalette(): void {
-    const pal = PALETTES[this.themeId];
+    const pal = this.activePalette;
     this.mouseBodyMat.color.setHex(pal.mouseBody);
     this.mouseWheelMat.color.setHex(pal.mouseWheel);
     this.mouseSeamMat.map = getMouseSeamTexture(pal.mouseSeam);
@@ -695,6 +727,14 @@ export class KeyboardMouse3D {
     if (!runtime) return false;
     runtime.targetPress = pressed ? 1 : 0;
     return true;
+  }
+
+  /** Keys absent from a compact layout still get a visible nearby response. */
+  public getVisualKeyCode(code: string): string {
+    if (this.keycaps.has(code)) return code;
+    const leftSide = /^(?:Key[A-GQ-TXZ]|Digit[1-5]|ShiftLeft|ControlLeft|AltLeft|MetaLeft|Tab|CapsLock|Escape)/.test(code);
+    const fallback = leftSide ? 'KeyF' : 'KeyJ';
+    return this.keycaps.has(fallback) ? fallback : (this.keycaps.keys().next().value ?? code);
   }
 
   public setMouseNormalized(nx: number, ny: number): void {
@@ -770,7 +810,7 @@ export class KeyboardMouse3D {
   }
 
   public update(dt: number): void {
-    const pal = PALETTES[this.themeId];
+    const pal = this.activePalette;
     const activeColor = new THREE.Color(pal.activeEmissive);
 
     // 1. Animate sculpted PBT keycaps spring travel & gentle active glow

@@ -16,6 +16,8 @@
         "title": "Mephisto Pet",
         "width": 440,
         "height": 420,
+        "minWidth": 320,
+        "minHeight": 320,
         "resizable": true,
         "decorations": false,
         "transparent": true,
@@ -29,6 +31,7 @@
   },
   "bundle": {
     "active": true,
+    "icon": ["icons/icon.png", "icons/icon.ico"],
     "targets": "all"
   }
 }

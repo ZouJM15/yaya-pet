@@ -4,7 +4,10 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type {
   BehaviorState3D,
   CanvasTheme,
+  CharacterAppearance,
+  CustomKeyboardColors,
   EyeStyle3D,
+  KeyboardColorVariant,
   KeyboardLayoutId,
   KeyboardOrientation,
   KeycapThemeId,
@@ -12,13 +15,19 @@ import type {
 } from '../types';
 import { formatKeyBubbleLabel, normalizeKeyCode3D } from './keyboardData';
 import { KeyboardMouse3D } from './KeyboardMouse3D';
-import { MephistoCharacter3D } from './MephistoCharacter3D';
+import { MephistoCharacter3D, MEPHISTO_REST_Z } from './MephistoCharacter3D';
 import type { WingPoseMode } from './WingMesh3D';
+import { BehaviorController } from './BehaviorController';
 
 export interface SceneCallbacks {
   onKeyBubble?: (label: string, screenX: number, screenY: number) => void;
   onSpeak?: (text: string, durationMs?: number) => void;
   onStats?: (totalKeys: number, apm: number) => void;
+  onBehavior?: (state: BehaviorState3D, preview: boolean) => void;
+  onCaw?: () => void;
+  onPet?: () => void;
+  onDemoKey?: () => void;
+  onDemoMouseClick?: () => void;
 }
 
 interface WingControllerState {
@@ -62,6 +71,8 @@ const PET_QUOTES = [
   '再摸头羽毛要乱了！嘎！',
   '勉强给你摸两下。',
 ];
+
+const CAW_FEEDBACK_DURATION_MS = 2500;
 
 // Slightly lower, hero-forward studio camera angle matching the 4 reference screenshots so Mephisto looks big & chubby!
 const DEFAULT_CAM_DIR = new THREE.Vector3(0.0, 0.42, 0.908).normalize();
@@ -155,6 +166,8 @@ export class MephistoScene3D {
   private lastMouseNy = 0;
   private activeMouseClick: 'none' | 'left' | 'right' = 'none';
   private pressedKeys = new Set<string>();
+  private lastRepeatedStrokeAt = new Map<string, number>();
+  private activeUntilMs = 0;
   private totalKeys = 0;
   private keyTimestamps: number[] = [];
 
@@ -171,7 +184,7 @@ export class MephistoScene3D {
   private readonly idealCamPos = new THREE.Vector3(0.0, 3.2, 5.4);
   private readonly idealCamTarget = new THREE.Vector3(0.0, 0.78, 0.04);
 
-  // Raycasting for petting & double-click caw
+  // Raycasting for petting, single-click sparkle, and double-click caw
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private lastPetPointerX = 0;
@@ -179,6 +192,20 @@ export class MephistoScene3D {
   private petParticleCooldown = 0;
   private petQuoteCooldown = 0;
   private isPointerDown = false;
+  private pointerDownX = 0;
+  private pointerDownY = 0;
+  private pointerDragged = false;
+  private singleClickTimer: number | null = null;
+  private readonly behavior = new BehaviorController();
+  private longPressTimer: number | null = null;
+  private heldPointer: number | null = null;
+  private suppressClickUntil = 0;
+  private dragLast = new THREE.Vector2();
+  private dragDirection = new THREE.Vector2();
+  private dragLastTime = 0;
+  private mouseWorkTimer: number | null = null;
+  private lastPetAt = 0;
+  private readonly interactionEvents = new AbortController();
 
   // 3D particles
   private readonly featherGeo = createFeatherGeometry();
@@ -248,6 +275,11 @@ export class MephistoScene3D {
     this.controls.minPolarAngle = 0.2;
     this.controls.maxPolarAngle = Math.PI * 0.492;
     this.controls.autoRotateSpeed = 2.6;
+    this.controls.mouseButtons = {
+      LEFT: null as unknown as THREE.MOUSE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.ROTATE,
+    };
     this.controls.update();
 
     this.controls.addEventListener('start', () => {
@@ -300,7 +332,7 @@ export class MephistoScene3D {
     });
     const crowAo = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 2.05), this.contactShadowMat);
     crowAo.rotation.x = -Math.PI * 0.5;
-    crowAo.position.set(0, 0.002, -0.56);
+    crowAo.position.set(0, 0.002, MEPHISTO_REST_Z);
     this.contactShadowGroup.add(crowAo);
     this.scene.add(this.contactShadowGroup);
 
@@ -332,6 +364,10 @@ export class MephistoScene3D {
 
     this.applyCanvasAppearance();
     this.bindCanvasInteractions();
+    window.addEventListener('blur', () => this.releaseInput(), { signal: this.interactionEvents.signal });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.releaseInput();
+    }, { signal: this.interactionEvents.signal });
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -341,9 +377,82 @@ export class MephistoScene3D {
 
   private bindCanvasInteractions(): void {
     const dom = this.renderer.domElement;
+    const signal = this.interactionEvents.signal;
 
-    dom.addEventListener('pointerdown', () => {
+    dom.addEventListener('contextmenu', e => e.preventDefault(), { signal });
+
+    dom.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || e.altKey || this.paused || this.privacyMode || this.behavior.preview || this.behavior.state === 'sing') return;
+      if (!this.hitsCharacter(e.clientX, e.clientY)) return;
+      e.stopImmediatePropagation();
+      this.controls.enabled = false;
       this.isPointerDown = true;
+      this.pointerDragged = false;
+      this.pointerDownX = e.clientX;
+      this.pointerDownY = e.clientY;
+      this.heldPointer = e.pointerId;
+      dom.setPointerCapture(e.pointerId);
+      this.dragLast.set(e.clientX, e.clientY);
+      this.dragLastTime = performance.now();
+      this.dragDirection.set(0, 0);
+      this.longPressTimer = window.setTimeout(() => {
+        this.longPressTimer = null;
+        if (!this.behavior.grab()) return;
+        this.cancelSingleClick();
+        this.suppressClickUntil = performance.now() + 700;
+        this.character.setBodyScoot(0);
+        this.syncBehavior();
+      }, 220);
+    }, { capture: true, signal });
+
+    dom.addEventListener('pointermove', e => {
+      if (!this.behavior.held || e.pointerId !== this.heldPointer) return;
+      const now = performance.now();
+      const delta = new THREE.Vector2(e.clientX, e.clientY).sub(this.dragLast);
+      const speed = delta.length() / Math.max(0.008, (now - this.dragLastTime) / 1000);
+      const reversed = this.dragDirection.lengthSq() > 0 && this.dragDirection.dot(delta) < -delta.length() * 0.25;
+      if (speed > 240 && delta.length() > 4 && !this.behavior.stunned) {
+        const effort = Math.min(0.22, delta.length() / 260 * Math.min(speed / 650, 1.2) * (reversed ? 1.6 : 0.35));
+        this.behavior.shake(effort);
+        if (reversed || this.behavior.stunned) this.spawnFeathers(2);
+      }
+      if (delta.length() > 3) this.dragDirection.copy(delta).normalize();
+      this.dragLast.set(e.clientX, e.clientY);
+      this.dragLastTime = now;
+      const rect = dom.getBoundingClientRect();
+      this.character.setGrabOffset(
+        THREE.MathUtils.clamp((e.clientX - this.pointerDownX) / rect.width * 2, -0.65, 0.65),
+        THREE.MathUtils.clamp(-(e.clientY - this.pointerDownY) / rect.height * 2, -0.18, 0.8),
+        delta.x * 0.006, this.behavior.stunned
+      );
+      this.syncBehavior();
+    }, { signal });
+
+    const finishPress = () => {
+      if (this.longPressTimer !== null) window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+      if (this.behavior.held) {
+        const stunned = this.behavior.stunned;
+        this.behavior.release();
+        this.character.setGrabOffset(0, 0, 0, false);
+        this.character.triggerBounce(stunned ? 0.35 : 0.7);
+        this.suppressClickUntil = performance.now() + 700;
+        this.syncBehavior();
+      }
+      if (this.heldPointer !== null && dom.hasPointerCapture(this.heldPointer)) dom.releasePointerCapture(this.heldPointer);
+      this.heldPointer = null;
+      this.controls.enabled = true;
+      this.isPointerDown = false;
+    };
+    window.addEventListener('pointerup', finishPress, { signal });
+    dom.addEventListener('pointercancel', finishPress, { signal });
+    window.addEventListener('blur', () => { finishPress(); this.releaseInput(); }, { signal });
+
+    dom.addEventListener('pointerdown', (e) => {
+      this.isPointerDown = true;
+      this.pointerDownX = e.clientX;
+      this.pointerDownY = e.clientY;
+      this.pointerDragged = false;
     });
 
     window.addEventListener('pointerup', () => {
@@ -351,6 +460,9 @@ export class MephistoScene3D {
     });
 
     dom.addEventListener('pointermove', (e) => {
+      if (this.isPointerDown && Math.hypot(e.clientX - this.pointerDownX, e.clientY - this.pointerDownY) > 6) {
+        this.pointerDragged = true;
+      }
       if (this.paused || this.isPointerDown) return;
 
       const rect = dom.getBoundingClientRect();
@@ -359,13 +471,17 @@ export class MephistoScene3D {
 
       this.raycaster.setFromCamera(this.pointerNdc, this.camera);
       const hits = this.raycaster.intersectObject(this.character.headHitMesh, false);
-      if (hits.length > 0 && !this.privacyMode) {
+      if (hits.length > 0 && !this.privacyMode && this.behavior.state !== 'waking' && this.behavior.state !== 'sing') {
         const moveDist = Math.hypot(
           e.clientX - this.lastPetPointerX,
           e.clientY - this.lastPetPointerY
         );
         if (moveDist > 2 && moveDist < 120) {
+          this.behavior.touch();
+          this.lastPetAt = performance.now();
+          this.syncBehavior();
           this.character.addPettingEnergy(Math.min(0.28, moveDist * 0.012));
+          this.callbacks.onPet?.();
           dom.style.cursor = 'pointer';
           if (this.petParticleCooldown <= 0) {
             this.spawnMoodSprite();
@@ -385,18 +501,30 @@ export class MephistoScene3D {
       this.lastPetPointerY = e.clientY;
     });
 
-    dom.addEventListener('dblclick', (e) => {
-      if (this.paused) return;
-      const rect = dom.getBoundingClientRect();
-      this.pointerNdc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-      this.pointerNdc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    dom.addEventListener('click', (e) => {
+      if (e.detail > 1) {
+        if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
+        this.singleClickTimer = null;
+        return;
+      }
+      if (this.paused || this.pointerDragged || this.behavior.state === 'waking' || this.behavior.state === 'sing' || performance.now() < this.suppressClickUntil) return;
+      if (!this.hitsCharacter(e.clientX, e.clientY) || this.privacyMode) return;
+      if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
+      this.singleClickTimer = window.setTimeout(() => {
+        this.singleClickTimer = null;
+        if (!this.paused && !this.privacyMode && this.behavior.state !== 'waking' && this.behavior.state !== 'sing') {
+          this.behavior.work();
+          this.syncBehavior();
+          this.character.triggerStarryEyes(1.0);
+        }
+      }, 210);
+    });
 
-      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-      const hits = this.raycaster.intersectObjects(
-        [this.character.headHitMesh, this.character.bodyHitMesh],
-        false
-      );
-      if (hits.length > 0) {
+    dom.addEventListener('dblclick', (e) => {
+      if (this.paused || this.privacyMode || this.behavior.state === 'waking' || this.behavior.state === 'sing' || performance.now() < this.suppressClickUntil) return;
+      if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
+      this.singleClickTimer = null;
+      if (this.hitsCharacter(e.clientX, e.clientY)) {
         this.triggerCaw();
       } else {
         this.resetCamera();
@@ -404,15 +532,108 @@ export class MephistoScene3D {
     });
   }
 
-  public triggerCaw(customText?: string, durationMs = 2500): void {
+  private hitsCharacter(clientX: number, clientY: number): boolean {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    return this.raycaster.intersectObjects(
+      [
+        this.character.headHitMesh,
+        this.character.bodyHitMesh,
+        this.character.leftWing.mesh,
+        this.character.rightWing.mesh,
+      ], false
+    ).length > 0;
+  }
+
+  public hitsDesktopContent(clientX: number, clientY: number): boolean {
+    if (this.behavior.held || this.isPointerDown) return true;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return false;
+    this.pointerNdc.set((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    return this.raycaster.intersectObjects([
+      this.character.root, this.character.leftWing.mesh, this.character.rightWing.mesh, this.peripherals.root,
+    ], true).some(hit => {
+      for (let obj: THREE.Object3D | null = hit.object; obj; obj = obj.parent) if (!obj.visible) return false;
+      return true;
+    });
+  }
+
+  private cancelSingleClick(): void {
+    if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
+    this.singleClickTimer = null;
+  }
+
+  private syncBehavior(): void {
+    if (this.character.getBehaviorState() === this.behavior.state) return;
+    if (this.behavior.state === 'waking' || this.behavior.state === 'sing') {
+      this.releaseInput();
+      this.character.setGazeTarget(0, 0);
+      this.peripherals.setMouseNormalized(0, 0);
+      this.character.setBodyScoot(0);
+    }
+    this.character.setBehaviorState(this.behavior.state);
+    this.activeUntilMs = performance.now() + 2300;
+    this.callbacks.onBehavior?.(this.behavior.state, this.behavior.preview);
+  }
+
+  public resumeBehavior(): void {
+    if (this.behavior.state === 'sing' && !this.behavior.preview) return;
+    this.behavior.resume();
+    this.character.setGrabOffset(0, 0, 0, false);
+    this.releaseInput();
+    this.peripherals.setKeyPressed('KeyF', false);
+    this.syncBehavior();
+    this.callbacks.onBehavior?.(this.behavior.state, this.behavior.preview);
+  }
+
+  public requestSong(): void {
+    if (this.behavior.state === 'sing' && !this.behavior.preview) return;
+    this.behavior.resume();
+    this.behavior.sing();
+    this.syncBehavior();
+  }
+
+  public setSongDuration(seconds: number): void { this.behavior.setSongDuration(seconds); }
+
+  public isSinging(): boolean { return this.behavior.state === 'sing' && !this.behavior.preview; }
+
+  public canMirrorInput(): boolean {
+    return !this.privacyMode && !this.behavior.preview && !this.behavior.held &&
+      !['sleep', 'waking', 'sing', 'dizzy'].includes(this.behavior.state);
+  }
+
+  public releaseInput(): void {
+    for (const code of this.pressedKeys) this.peripherals.setKeyPressed(this.peripherals.getVisualKeyCode(code), false);
+    this.pressedKeys.clear();
+    this.lastRepeatedStrokeAt.clear();
+    this.mouseActiveTimer = 0;
+    this.activeMouseClick = 'none';
+    for (const button of ['left', 'right', 'middle'] as const) this.peripherals.setMouseClick(button, false);
+    this.leftWingState.holdTimer = this.rightWingState.holdTimer = 0;
+  }
+
+  public triggerCaw(customText?: string, durationMs = CAW_FEEDBACK_DURATION_MS): void {
+    if (this.privacyMode || this.behavior.held || this.behavior.state === 'sing') return;
+    this.behavior.caw();
+    this.syncBehavior();
     this.character.triggerCaw(0.75);
+    this.activeUntilMs = performance.now() + 900;
     this.spawnFeathers(6);
     const quote = customText ?? CAW_QUOTES[Math.floor(Math.random() * CAW_QUOTES.length)];
     this.callbacks.onSpeak?.(quote, durationMs);
+    this.callbacks.onCaw?.();
   }
 
   public triggerPetBurst(): void {
+    if (this.privacyMode || this.behavior.state === 'sing') return;
+    this.behavior.touch();
+    this.syncBehavior();
     this.character.addPettingEnergy(1.1);
+    this.callbacks.onPet?.();
+    this.activeUntilMs = performance.now() + 900;
     this.character.triggerBounce(1.8);
     this.spawnMoodSprite();
     this.spawnMoodSprite();
@@ -452,6 +673,20 @@ export class MephistoScene3D {
 
   public setPaused(paused: boolean): void {
     this.paused = paused;
+    if (paused) {
+      this.releaseInput();
+      this.cancelSingleClick();
+      if (this.longPressTimer !== null) window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+      this.behavior.release();
+      this.character.setGrabOffset(0, 0, 0, false);
+      this.isPointerDown = false;
+      if (this.heldPointer !== null && this.renderer.domElement.hasPointerCapture(this.heldPointer)) {
+        this.renderer.domElement.releasePointerCapture(this.heldPointer);
+      }
+      this.heldPointer = null;
+      this.controls.enabled = true;
+    }
   }
 
   public setCanvasTheme(theme: CanvasTheme): void {
@@ -500,12 +735,30 @@ export class MephistoScene3D {
     }
   }
 
-  public setKeycapTheme(theme: KeycapThemeId): void {
-    this.peripherals.setTheme(theme);
+  public setKeycapTheme(
+    theme: KeycapThemeId,
+    variant: KeyboardColorVariant = 'light',
+    followAccentHex: string | null = null,
+    customColors: CustomKeyboardColors | null = null
+  ): void {
+    this.peripherals.setTheme(theme, variant, followAccentHex, customColors);
   }
 
   public setPrivacyMode(enabled: boolean): void {
     this.privacyMode = enabled;
+    this.cancelSingleClick();
+    if (this.longPressTimer !== null) window.clearTimeout(this.longPressTimer);
+    this.longPressTimer = null;
+    this.isPointerDown = false;
+    if (this.heldPointer !== null && this.renderer.domElement.hasPointerCapture(this.heldPointer)) {
+      this.renderer.domElement.releasePointerCapture(this.heldPointer);
+    }
+    this.heldPointer = null;
+    this.suppressClickUntil = performance.now() + 500;
+    this.behavior.setPrivacy(enabled);
+    this.character.setGrabOffset(0, 0, 0, false);
+    this.controls.enabled = true;
+    this.syncBehavior();
     this.character.setFaceMood(enabled ? 'privacy' : 'aloof');
     if (enabled) {
       this.leftWingState.holdTimer = 0;
@@ -525,7 +778,18 @@ export class MephistoScene3D {
     this.character.setPupilRoundness(value);
   }
 
+  public setAppearance(appearance: CharacterAppearance): void {
+    this.character.setAppearance(appearance);
+  }
+
+  public setMicAccentColor(hex: string): void {
+    this.character.setMicAccentColor(hex);
+  }
+
   public setPreviewBehavior(state: BehaviorState3D, instant = false): void {
+    if (this.behavior.state === 'sing' && !this.behavior.preview) return;
+    this.behavior.showPreview(state);
+    this.callbacks.onBehavior?.(state, true);
     this.character.setBehaviorState(state, instant);
     this.peripherals.setKeyPressed('KeyF', state === 'work');
     if (state === 'work') {
@@ -557,6 +821,7 @@ export class MephistoScene3D {
     states: BehaviorState3D[]
   ): Record<BehaviorState3D, string> {
     const prevState = this.character.getBehaviorState();
+    const wasPreview = this.behavior.preview;
     const prevW = Math.max(1, this.container.clientWidth);
     const prevH = Math.max(1, this.container.clientHeight);
 
@@ -579,8 +844,8 @@ export class MephistoScene3D {
     const results = {} as Record<BehaviorState3D, string>;
     for (const st of states) {
       if (st === 'grabbed') {
-        target.set(0.0, 1.30, -0.10);
-        snapCam.position.set(0.0, 3.08, 4.86);
+        target.set(0.0, 1.38, -0.08);
+        snapCam.position.set(0.0, 3.16, 5.08);
       } else {
         target.set(0.0, 1.02, -0.08);
         snapCam.position.set(0.0, 2.76, 4.48);
@@ -613,6 +878,7 @@ export class MephistoScene3D {
     this.renderer.setPixelRatio(prevPr);
     this.renderer.setSize(prevW, prevH);
     this.setPreviewBehavior(prevState, true);
+    if (!wasPreview) this.resumeBehavior();
     this.renderer.render(this.scene, this.camera);
 
     return results;
@@ -659,24 +925,44 @@ export class MephistoScene3D {
   }
 
   public handleKey(rawCode: string, pressed: boolean): void {
+    if (this.paused) return;
     const code = normalizeKeyCode3D(rawCode);
-    this.peripherals.setKeyPressed(code, pressed);
+    const visualCode = this.peripherals.getVisualKeyCode(code);
 
     if (!pressed) {
+      this.peripherals.setKeyPressed(visualCode, false);
       this.pressedKeys.delete(code);
+      this.lastRepeatedStrokeAt.delete(code);
       return;
     }
 
-    this.pressedKeys.add(code);
     const now = Date.now();
+    const wasHeld = this.pressedKeys.has(code);
+    if (wasHeld && now - (this.lastRepeatedStrokeAt.get(code) ?? 0) < 80) return;
+    this.lastRepeatedStrokeAt.set(code, now);
+    if (this.behavior.preview) this.resumeBehavior();
+    this.behavior.work();
+    this.syncBehavior();
+    // Input wakes the pet, but mirroring starts only after the angry pose arrives.
+    if (this.behavior.state === 'waking' || this.behavior.state === 'sing') return;
+    this.peripherals.setKeyPressed(visualCode, true);
+    this.activeUntilMs = performance.now() + 700;
+
+    this.pressedKeys.add(code);
     this.totalKeys += 1;
-    this.keyTimestamps.push(now);
+    if (!wasHeld) this.keyTimestamps.push(now);
     const apm = this.computeAPM(now);
     this.callbacks.onStats?.(this.totalKeys, apm);
+    const furiousKeys = this.keyTimestamps.filter(t => now - t <= 1700);
+    if (this.behavior.state !== 'angry' && furiousKeys.length >= 15) {
+      this.behavior.anger();
+      this.keyTimestamps = [];
+      this.syncBehavior();
+    }
 
-    if (this.privacyMode) return;
+    if (this.privacyMode || this.behavior.held || this.behavior.state === 'dizzy') return;
 
-    const keyPos = this.peripherals.getKeyWorldTop(code, new THREE.Vector3());
+    const keyPos = this.peripherals.getKeyWorldTop(visualCode, new THREE.Vector3());
     if (!keyPos) return;
 
     // Emit crisp floating keycap bubble right over the pressed 3D keycap!
@@ -744,14 +1030,30 @@ export class MephistoScene3D {
     st.mode = 'type';
     st.holdTimer = 0.56;
     st.strikePhase = 1.0;
+    if (this.behavior.state === 'angry') this.character.triggerBounce(1.4);
   }
 
   public handleMouseMove(nx: number, ny: number): void {
+    if (this.paused) return;
     if (Math.abs(nx - this.lastMouseNx) < 0.0005 && Math.abs(ny - this.lastMouseNy) < 0.0005) {
       return;
     }
     this.lastMouseNx = nx;
     this.lastMouseNy = ny;
+
+    if (this.behavior.state === 'sleep' || this.behavior.state === 'waking' || this.behavior.state === 'sing') {
+      this.behavior.work();
+      this.syncBehavior();
+      return;
+    }
+
+    if (this.mouseWorkTimer === null) this.mouseWorkTimer = window.setTimeout(() => {
+      this.mouseWorkTimer = null;
+      if (performance.now() - this.lastPetAt > 180 && !this.isPointerDown) {
+        this.behavior.work();
+        this.syncBehavior();
+      }
+    }, 120);
 
     if (!this.privacyMode) {
       this.character.setGazeTarget(nx, ny);
@@ -761,9 +1063,22 @@ export class MephistoScene3D {
   }
 
   public handleMouseClick(button: 'left' | 'right' | 'middle', pressed: boolean): void {
+    if (this.paused) return;
+    if (this.behavior.state === 'sleep' || this.behavior.state === 'waking' || this.behavior.state === 'sing') {
+      if (pressed) {
+        this.behavior.work();
+        this.syncBehavior();
+      } else {
+        this.peripherals.setMouseClick(button, false);
+      }
+      return;
+    }
     this.peripherals.setMouseClick(button, pressed);
-    if (this.privacyMode) return;
+    if (!pressed && button === this.activeMouseClick) this.activeMouseClick = 'none';
+    if (this.privacyMode || this.isPointerDown || this.behavior.held) return;
     if (pressed) {
+      this.behavior.work();
+      this.syncBehavior();
       this.mouseActiveTimer = 1.5;
       this.activeMouseClick = button === 'middle' ? 'none' : button;
       const mouseSide = this.peripherals.getMouseViewerSide();
@@ -775,6 +1090,10 @@ export class MephistoScene3D {
   }
 
   public handleMouseWheel(deltaY: number): void {
+    if (this.paused) return;
+    this.behavior.work();
+    this.syncBehavior();
+    if (this.behavior.state === 'waking' || this.behavior.state === 'sing') return;
     this.peripherals.spinMouseWheel(deltaY);
     if (!this.privacyMode) {
       this.mouseActiveTimer = 1.5;
@@ -901,56 +1220,32 @@ export class MephistoScene3D {
     this.demoPhaseTimer -= dt;
     if (this.demoPhaseTimer <= 0) {
       this.demoPhase = this.demoPhase === 'type' ? 'mouse' : 'type';
-      this.demoPhaseTimer = this.demoPhase === 'type' ? 3.8 : 2.6;
+      this.demoPhaseTimer = this.demoPhase === 'type' ? 5.5 : 4.2;
       if (this.demoPhase === 'type') {
         this.mouseActiveTimer = 0;
       }
     }
 
     if (this.demoPhase === 'mouse') {
-      this.demoCursorAngle += dt * 2.3;
-      const nx = Math.sin(this.demoCursorAngle) * 0.78;
-      const ny = Math.cos(this.demoCursorAngle * 1.4) * 0.65;
+      // Calm, unhurried mouse glide + gentle clicks
+      this.demoCursorAngle += dt * 0.85;
+      const nx = Math.sin(this.demoCursorAngle) * 0.55;
+      const ny = Math.cos(this.demoCursorAngle * 1.2) * 0.42;
       this.handleMouseMove(nx, ny);
       this.demoTimer -= dt;
       if (this.demoTimer <= 0) {
-        const btn = Math.random() < 0.7 ? 'left' : 'right';
+        const btn = Math.random() < 0.75 ? 'left' : 'right';
         this.handleMouseClick(btn, true);
-        window.setTimeout(() => this.handleMouseClick(btn, false), 110);
-        // Also tap an occasional hotkey while moving mouse to show smart handoff!
-        if (Math.random() < 0.45) {
-          const hotkeys = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'KeyF'];
-          const k = hotkeys[Math.floor(Math.random() * hotkeys.length)];
-          this.handleKey(k, true);
-          window.setTimeout(() => this.handleKey(k, false), 110);
-        }
-        this.demoTimer = 0.55;
+        this.callbacks.onDemoMouseClick?.();
+        window.setTimeout(() => this.handleMouseClick(btn, false), 120);
+        this.demoTimer = 1.15;
       }
     } else {
       this.demoTimer -= dt;
       if (this.demoTimer <= 0) {
         const demoSequence = [
-          'KeyM',
-          'KeyE',
-          'KeyP',
-          'KeyH',
-          'KeyI',
-          'KeyS',
-          'KeyT',
-          'KeyO',
-          'Space',
-          'KeyC',
-          'KeyB',
-          'KeyF',
-          'KeyN',
-          'Enter',
-          'KeyQ',
-          'KeyW',
-          'KeyR',
-          'KeyY',
-          'KeyU',
-          'KeyL',
-          'Space',
+          'KeyM', 'KeyE', 'KeyP', 'KeyH', 'KeyI', 'KeyS', 'KeyT', 'KeyO',
+          'Space', 'KeyC', 'KeyH', 'KeyI', 'KeyC', 'KeyK', 'Enter',
         ];
         const available = this.peripherals.getAvailableKeyCodes();
         let code = demoSequence[this.demoKeyIndex % demoSequence.length];
@@ -959,8 +1254,9 @@ export class MephistoScene3D {
         }
         this.demoKeyIndex += 1;
         this.handleKey(code, true);
-        window.setTimeout(() => this.handleKey(code, false), 115);
-        this.demoTimer = 0.16 + Math.random() * 0.14;
+        this.callbacks.onDemoKey?.();
+        window.setTimeout(() => this.handleKey(code, false), 130);
+        this.demoTimer = 0.38 + Math.random() * 0.22;
       }
     }
   }
@@ -972,18 +1268,26 @@ export class MephistoScene3D {
       this.mouseActiveTimer = Math.max(0, this.mouseActiveTimer - dt);
     }
 
+    const curState = this.character.getBehaviorState();
     const updateOne = (side: 'left' | 'right', st: WingControllerState) => {
       if (this.privacyMode) {
         // Raise BOTH wings around the collar to snugly cover BOTH eyes (🙈 没眼看!)
         st.mode = 'privacy';
         this.character.getPrivacyWingTipWorld(side, st.targetTip);
         st.strikePhase = 0;
-      } else if (this.character.getBehaviorState() === 'grabbed') {
-        st.mode = 'type';
+      } else if (this.behavior.state === 'waking' || curState === 'dizzy' || curState === 'sleep') {
+        st.mode = 'rest';
+        st.holdTimer = 0;
+        st.strikePhase = 0;
+        this.character.getRestWingTipWorld(side, st.targetTip);
+      } else if (this.behavior.held || curState === 'grabbed') {
+        // Pin BOTH wings snugly inside the hugging hands (both real grab and preview!)
+        st.mode = 'rest';
+        st.holdTimer = 0;
         this.character.getGrabWingTipWorld(side, st.targetTip);
         st.strikePhase = 0;
-      } else if (this.character.getBehaviorState() === 'sing') {
-        st.mode = 'type';
+      } else if (curState === 'sing') {
+        st.mode = 'rest';
         this.character.getSingWingTipWorld(side, st.targetTip);
         st.strikePhase = 0;
       } else {
@@ -1007,7 +1311,8 @@ export class MephistoScene3D {
       }
 
       // Snappy lerp when striking keys or tracking mouse, silky ease when returning to rest
-      const followSpeed = st.mode === 'type' ? 28 : st.mode === 'mouse' ? 18 : 9;
+      const waking = this.behavior.state === 'waking';
+      const followSpeed = waking ? 5 : st.mode === 'type' ? 28 : st.mode === 'mouse' ? 18 : 9;
       const alpha = 1 - Math.exp(-followSpeed * dt);
       st.curTip.lerp(st.targetTip, alpha);
 
@@ -1074,10 +1379,15 @@ export class MephistoScene3D {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
 
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+      // Allow a small timing tolerance so a 60 Hz display does not skip every other frame.
+      if (nowMs - this.lastFrameMs < 1000 / (nowMs < this.activeUntilMs ? 60 : 30) - 1) return;
+      const dt = Math.min(0.1, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
       this.lastFrameMs = nowMs;
 
-      if (this.paused) return;
+      if (this.paused || document.hidden) return;
+
+      this.behavior.update(dt);
+      this.syncBehavior();
 
       if (this.petParticleCooldown > 0) this.petParticleCooldown -= dt;
       if (this.petQuoteCooldown > 0) this.petQuoteCooldown -= dt;
@@ -1115,7 +1425,11 @@ export class MephistoScene3D {
 
   public dispose(): void {
     this.disposed = true;
+    this.interactionEvents.abort();
+    if (this.longPressTimer !== null) window.clearTimeout(this.longPressTimer);
+    if (this.mouseWorkTimer !== null) window.clearTimeout(this.mouseWorkTimer);
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
     this.resizeObserver.disconnect();
     this.contactShadowMat.map?.dispose();
     this.contactShadowMat.dispose();

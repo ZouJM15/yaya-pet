@@ -2,7 +2,19 @@ use rdev::{listen, Button, Event, EventType, Key};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::thread;
-use tauri::{AppHandle, Emitter};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+mod desktop;
+static INPUT_READY: AtomicBool = AtomicBool::new(false);
+static KEY_EVENTS: AtomicU64 = AtomicU64::new(0);
+static MOUSE_EVENTS: AtomicU64 = AtomicU64::new(0);
+
+#[tauri::command]
+fn desktop_ready() -> bool {
+    INPUT_READY.load(Ordering::Relaxed)
+}
 
 #[derive(Clone, Serialize)]
 struct KeyEventPayload {
@@ -15,6 +27,10 @@ struct KeyEventPayload {
 struct MouseEventPayload {
     nx: f64,
     ny: f64,
+    #[serde(rename = "clientX")]
+    client_x: f64,
+    #[serde(rename = "clientY")]
+    client_y: f64,
 }
 
 #[derive(Clone, Serialize)]
@@ -79,8 +95,37 @@ fn classify_key(key: &Key) -> &'static str {
 
 fn start_global_input_listener(app: AppHandle) {
     thread::spawn(move || {
-        let callback = move |event: Event| match event.event_type {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let status_app = app.clone();
+        thread::spawn(move || {
+            INPUT_READY.store(true, Ordering::Relaxed);
+            let mut last_motion = Instant::now() - Duration::from_secs(1);
+            let result = listen(move |event: Event| {
+                if matches!(event.event_type, EventType::MouseMove { .. }) {
+                    if last_motion.elapsed() < Duration::from_millis(25) { return; }
+                    last_motion = Instant::now();
+                }
+                // The OS input hook must return immediately. Window queries and
+                // JavaScript delivery belong on this worker's receiver thread.
+                let _ = sender.send(event.event_type);
+            });
+            INPUT_READY.store(false, Ordering::Relaxed);
+            let _ = status_app.emit("input-status", false);
+            if let Err(err) = result { eprintln!("Global input listener error: {:?}", err); }
+        });
+        let mut last_mouse = Instant::now() - Duration::from_secs(1);
+        let password_detector = desktop::PasswordDetector::new();
+        let mut password_focused = false;
+        for event_type in receiver {
+        match event_type {
             EventType::KeyPress(key) => {
+                let focused = password_detector.focused();
+                if focused != password_focused {
+                    password_focused = focused;
+                    let _ = app.emit("privacy-mode", focused);
+                }
+                if focused { continue; }
+                KEY_EVENTS.fetch_add(1, Ordering::Relaxed);
                 let payload = KeyEventPayload {
                     key: format!("{:?}", key),
                     zone: classify_key(&key),
@@ -89,6 +134,12 @@ fn start_global_input_listener(app: AppHandle) {
                 let _ = app.emit("global-key", payload);
             }
             EventType::KeyRelease(key) => {
+                let focused = password_detector.focused();
+                if focused != password_focused {
+                    password_focused = focused;
+                    let _ = app.emit("privacy-mode", focused);
+                }
+                if focused { continue; }
                 let payload = KeyEventPayload {
                     key: format!("{:?}", key),
                     zone: classify_key(&key),
@@ -97,17 +148,29 @@ fn start_global_input_listener(app: AppHandle) {
                 let _ = app.emit("global-key", payload);
             }
             EventType::MouseMove { x, y } => {
-                // Normalize assuming common 1920x1080 primary screen center
-                let nx = ((x / 1920.0) * 2.0 - 1.0).clamp(-1.0, 1.0);
-                let ny = ((y / 1080.0) * 2.0 - 1.0).clamp(-1.0, 1.0);
-                let _ = app.emit("global-mouse", MouseEventPayload { nx, ny });
+                MOUSE_EVENTS.fetch_add(1, Ordering::Relaxed);
+                if last_mouse.elapsed() < Duration::from_millis(20) { continue; }
+                last_mouse = Instant::now();
+                if let Some(window) = app.get_webview_window("main") {
+                    let monitor = window.available_monitors().ok().and_then(|monitors| {
+                        monitors.into_iter().find(|m| {
+                            let p = m.position(); let s = m.size();
+                            x >= p.x as f64 && y >= p.y as f64 && x < p.x as f64 + s.width as f64 && y < p.y as f64 + s.height as f64
+                        })
+                    });
+                    if let (Some(monitor), Ok(pos), Ok(scale)) = (monitor, window.inner_position(), window.scale_factor()) {
+                        let nx = ((x - monitor.position().x as f64) / monitor.size().width as f64 * 2.0 - 1.0).clamp(-1.0, 1.0);
+                        let ny = ((y - monitor.position().y as f64) / monitor.size().height as f64 * 2.0 - 1.0).clamp(-1.0, 1.0);
+                        let _ = app.emit("global-mouse", MouseEventPayload { nx, ny, client_x: (x - pos.x as f64) / scale, client_y: (y - pos.y as f64) / scale });
+                    }
+                }
             }
             EventType::ButtonPress(btn) => {
                 let button = match btn {
                     Button::Left => "left",
                     Button::Right => "right",
                     Button::Middle => "middle",
-                    _ => return,
+                    _ => continue,
                 };
                 let _ = app.emit(
                     "global-mouse-click",
@@ -122,7 +185,7 @@ fn start_global_input_listener(app: AppHandle) {
                     Button::Left => "left",
                     Button::Right => "right",
                     Button::Middle => "middle",
-                    _ => return,
+                    _ => continue,
                 };
                 let _ = app.emit(
                     "global-mouse-click",
@@ -135,11 +198,7 @@ fn start_global_input_listener(app: AppHandle) {
             EventType::Wheel { delta_y, .. } => {
                 let _ = app.emit("global-mouse-wheel", MouseWheelPayload { delta_y });
             }
-            _ => {}
-        };
-
-        if let Err(err) = listen(callback) {
-            eprintln!("Global input listener error: {:?}", err);
+        }
         }
     });
 }
@@ -197,6 +256,11 @@ fn start_mcp_server(app: AppHandle) {
                                 },
                                 "required": ["text"]
                             }
+                        },
+                        {
+                            "name": "get_runtime_status",
+                            "description": "Read whether global input is listening and cumulative event counts, without key values",
+                            "inputSchema": { "type": "object", "properties": {} }
                         }
                     ]
                 }),
@@ -206,6 +270,11 @@ fn start_mcp_server(app: AppHandle) {
                     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
 
                     match name {
+                        "get_runtime_status" => json!({ "content": [{ "type": "text", "text": json!({
+                            "inputReady": INPUT_READY.load(Ordering::Relaxed),
+                            "keyEvents": KEY_EVENTS.load(Ordering::Relaxed),
+                            "mouseEvents": MOUSE_EVENTS.load(Ordering::Relaxed)
+                        }).to_string() }] }),
                         "set_mood" => {
                             let mood = args
                                 .get("mood")
@@ -267,7 +336,13 @@ fn start_mcp_server(app: AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| desktop::show(app)))
+        .plugin(tauri_plugin_window_state::Builder::default()
+            .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION | tauri_plugin_window_state::StateFlags::SIZE)
+            .build())
+        .invoke_handler(tauri::generate_handler![desktop_ready])
         .setup(|app| {
+            desktop::setup(app)?;
             let handle = app.handle().clone();
             start_global_input_listener(handle.clone());
             start_mcp_server(handle);

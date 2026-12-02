@@ -16,7 +16,35 @@ export type DeskTheme = 'obsidian' | 'wood';
 export type KeyboardOrientation = 'viewer' | 'mephisto';
 
 export type RenderMode = '3d' | '2d';
-export type EyeStyle3D = 'original' | 'ruby';
+export type EyeStyle3D = 'original' | 'ruby' | 'white-ruby' | 'white-crimson';
+
+export type CharacterPresetId = 'chick' | 'mephisto-dark' | 'mephisto-white' | 'custom';
+export type HeadTuftStyle = 'trio' | 'split' | 'single' | 'none';
+export type TailStyle = 'fan3' | 'split2' | 'plume' | 'none';
+export type BeakStyle = 'rounded' | 'sharp' | 'chubby';
+
+export interface CharacterAppearance {
+  preset: CharacterPresetId;
+  featherColor: string;
+  wingColor: string;
+  beakColor: string;
+  beakStyle: BeakStyle;
+  scleraColor: string;
+  pupilColor: string;
+  tuftStyle: HeadTuftStyle;
+  tuftColor: string;
+  tailStyle: TailStyle;
+  tailColor: string;
+}
+
+export interface CustomKeyboardColors {
+  caseColor: string;
+  alphaBg: string;
+  modBg: string;
+  primaryBg: string;
+  wasdBg: string;
+  spaceBg: string;
+}
 
 export type BehaviorState3D =
   | 'idle'
@@ -24,6 +52,7 @@ export type BehaviorState3D =
   | 'starry'
   | 'sing'
   | 'sleep'
+  | 'waking'
   | 'angry'
   | 'happy'
   | 'grabbed'
@@ -33,11 +62,25 @@ export type CanvasTheme = 'light' | 'dark';
 
 export type KeyboardLayoutId = '65' | '98' | '108' | 'macbook';
 
-export type KeycapThemeId = 'sylus' | 'retro' | 'obsidian';
+export type KeycapThemeId = 'retro' | 'ruby' | 'sylus' | 'obsidian';
+export type KeyboardColorMode = 'follow' | 'custom';
+export type KeyboardColorVariant = 'light' | 'contrast';
+export type MicColorMode = 'animal' | 'keyboard';
+
+export interface PetPresetItem {
+  id: string;
+  name: string;
+  builtIn?: boolean;
+  appearance: CharacterAppearance;
+  keyboardColorMode: KeyboardColorMode;
+  keyboardVariant: KeyboardColorVariant;
+  keycapTheme: KeycapThemeId;
+  micColorMode: MicColorMode;
+}
 
 export type PeckMode = 'off' | 'nearby' | 'custom';
 
-export type ControlTabId = 'interact' | 'keyboard' | 'peck' | 'privacy';
+export type ControlTabId = 'pet' | 'keyboard' | 'peck' | 'audio' | 'privacy' | 'interact';
 
 export interface KeyEventPayload {
   key: string;
