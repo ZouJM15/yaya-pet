@@ -1685,10 +1685,11 @@ export class MephistoCharacter3D {
     const pullRelax = THREE.MathUtils.smoothstep(this.edgePullCur, 0.35, 1.0);
     const pullStretch = this.edgeBlend * Math.sin(Math.min(this.edgePullCur, 1) * Math.PI * 0.72) * 0.085;
 
-    // Mephisto's face has a definite up/down orientation (eyes up, beak down), so it can't
-    // roll 73° like KuroCat's round cat face. Keep the body nearly upright while peeking and
-    // only lean it a gentle amount so the face stays readable instead of flopping sideways.
-    const edgeLeanZ = this.edgeSignCur * 0.30 * (1 - pullRelax) * this.edgeBlend;
+    // Mephisto's face has a definite up/down orientation (eyes up, beak down). The body rolls
+    // partway onto its side so the head reaches in past the screen edge (head must peek out
+    // while the body stays tucked away), and the face is counter-rolled separately below to
+    // stay upright & readable instead of flopping over like KuroCat's round cat face.
+    const edgeLeanZ = this.edgeSignCur * 0.95 * (1 - pullRelax) * this.edgeBlend;
     const edgeTurnY = -this.edgeSignCur * 0.30 * (1 - pullRelax) * this.edgeBlend;
 
     const nodAcc = -240 * this.edgeNodPos - 22 * this.edgeNodVel;
@@ -1839,7 +1840,11 @@ export class MephistoCharacter3D {
       this.sleepSquashCur * 0.08 +
       dizzySwayZ * 0.72 +
       THREE.MathUtils.clamp(this.headShakePos * 0.65, -0.45, 0.45);
-    this.headGroup.rotation.set(headPitch, headYaw, headRoll);
+    // The face group counter-rolls against the body's edge lean so the eyes/beak stay upright
+    // & face the viewer while the body peeks over the edge. Applied ONLY to the face/features
+    // group — the unified body geometry keeps its natural rolled shape (no double-rotation).
+    const faceCounterRoll = -this.edgeSignCur * 0.95 * (1 - pullRelax) * this.edgeBlend;
+    this.headGroup.rotation.set(headPitch, headYaw, headRoll + faceCounterRoll);
 
     this.applyHeadBendToUnifiedBody(headPitch, headYaw, headRoll, headOffY, headOffZ);
 

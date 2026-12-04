@@ -273,6 +273,7 @@ export class MephistoScene3D {
   private paused = false;
 
   private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpHeadWorld = new THREE.Vector3();
   private readonly resizeObserver: ResizeObserver;
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks = {}) {
@@ -2153,16 +2154,31 @@ export class MephistoScene3D {
       this.updateWings(dt);
       this.updateParticles(dt);
 
-      // Keep soft ground contact AO shadow gently gliding beneath Mephisto's scooting body.
-      // Hide it entirely while peeking/edge-docked (matching KuroCat, which sets
-      // catShadow.visible = false whenever peekAmt > 0.35) so no shadow lingers.
-      this.contactShadowGroup.position.x = this.character.getCurrentWorldX();
-      const peekHidden = this.edgeDock !== 'none' || this.edgePreview !== 'none' || this.edgePreviewBlend > 0.05;
-      this.contactShadowGroup.visible = !peekHidden;
+      // Hide the fake contact shadow entirely while peeking/edge-docked (match KuroCat).
+      this.contactShadowGroup.visible = !(this.edgeDock !== 'none' || this.edgePreview !== 'none' || this.edgePreviewBlend > 0.05);
       this.contactShadowMat.opacity = this.contactShadowFullOpacity * keyboardReveal;
 
-      // Smooth camera reset & responsive framing glide
-      if (this.resettingCamera) {
+      // While edge-docked, continuously aim the camera at the head's ACTUAL world position so
+      // the head peeks out from the screen edge instead of getting tucked out of frame. The
+      // body rolls onto its side to reach the head inward, so we track the live head transform
+      // each frame (after character.update) rather than guessing a fixed offset.
+      if (this.edgeDock !== 'none') {
+        const edgeSign = this.edgeDock === 'left' ? -1 : 1;
+        const headWorld = this.character.getHeadTopWorld(this.tmpHeadWorld);
+        // Place the camera target just inside the screen edge relative to the head, so the
+        // head reads as peeking out with the body hidden off-screen.
+        const desiredTargetX = headWorld.x - edgeSign * 0.30;
+        const desiredTargetY = headWorld.y - 0.04;
+        const follow = 1 - Math.exp(-10 * dt);
+        this.controls.target.x += (desiredTargetX - this.controls.target.x) * follow;
+        this.controls.target.y += (desiredTargetY - this.controls.target.y) * follow;
+        this.camera.position.x += (desiredTargetX - this.camera.position.x) * follow;
+        this.camera.position.y += (desiredTargetY + 0.30 - this.camera.position.y) * follow;
+      }
+
+      // Smooth camera reset & responsive framing glide. While edge-docked the head-follow
+      // block above already drives the camera every frame, so skip the fixed-reset lerp.
+      if (this.resettingCamera && this.edgeDock === 'none') {
         const k = 1 - Math.exp(-8 * dt);
         this.camera.position.lerp(this.idealCamPos, k);
         this.controls.target.lerp(this.idealCamTarget, k);
@@ -2174,6 +2190,8 @@ export class MephistoScene3D {
           this.controls.target.copy(this.idealCamTarget);
           this.resettingCamera = false;
         }
+      } else if (this.edgeDock !== 'none') {
+        this.resettingCamera = false;
       }
 
       this.controls.update();
