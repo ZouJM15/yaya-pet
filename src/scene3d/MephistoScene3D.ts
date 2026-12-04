@@ -115,10 +115,10 @@ function createSoftContactShadowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.48);
   // Warm, airy neutral shadow instead of the cold blue-black (keeps it soft & non-gloomy)
-  grad.addColorStop(0.0, 'rgba(96, 88, 76, 0.20)');
-  grad.addColorStop(0.45, 'rgba(96, 88, 76, 0.09)');
-  grad.addColorStop(0.78, 'rgba(96, 88, 76, 0.02)');
-  grad.addColorStop(1.0, 'rgba(96, 88, 76, 0.0)');
+  grad.addColorStop(0.0, 'rgba(120, 112, 100, 0.13)');
+  grad.addColorStop(0.45, 'rgba(120, 112, 100, 0.055)');
+  grad.addColorStop(0.78, 'rgba(120, 112, 100, 0.012)');
+  grad.addColorStop(1.0, 'rgba(120, 112, 100, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(canvas);
@@ -1199,18 +1199,18 @@ export class MephistoScene3D {
   private applyCanvasAppearance(): void {
     this.renderer.setClearColor(0x000000, 0);
     if (this.transparentMode) {
-      this.shadowMat.opacity = 0.07;
-      this.contactShadowMat.opacity = 0.34;
+      this.shadowMat.opacity = 0.05;
+      this.contactShadowMat.opacity = 0.26;
       this.hemiLight.intensity = 0.6;
       this.rimLight.intensity = 1.6;
     } else if (this.canvasTheme === 'light') {
-      this.shadowMat.opacity = 0.07;
-      this.contactShadowMat.opacity = 0.40;
+      this.shadowMat.opacity = 0.05;
+      this.contactShadowMat.opacity = 0.30;
       this.hemiLight.intensity = 0.55;
       this.rimLight.intensity = 1.6;
     } else {
-      this.shadowMat.opacity = 0.14;
-      this.contactShadowMat.opacity = 0.52;
+      this.shadowMat.opacity = 0.10;
+      this.contactShadowMat.opacity = 0.38;
       this.hemiLight.intensity = 0.6;
       this.rimLight.intensity = 2.2;
     }
