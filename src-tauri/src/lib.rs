@@ -16,6 +16,72 @@ fn desktop_ready() -> bool {
     INPUT_READY.load(Ordering::Relaxed)
 }
 
+#[cfg(windows)]
+const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const AUTOSTART_VALUE: &str = "YayaPet";
+
+#[tauri::command]
+fn autostart_enabled() -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let output = std::process::Command::new("reg.exe")
+            .args(["query", AUTOSTART_KEY, "/v", AUTOSTART_VALUE])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok(output.status.success())
+    }
+    #[cfg(not(windows))]
+    { Ok(false) }
+}
+
+#[tauri::command]
+fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if !enabled && !autostart_enabled()? { return Ok(false); }
+        let mut command = std::process::Command::new("reg.exe");
+        if enabled {
+            let path = std::env::current_exe().map_err(|e| e.to_string())?;
+            let launch = format!("\"{}\"", path.display());
+            command.args(["add", AUTOSTART_KEY, "/v", AUTOSTART_VALUE, "/t", "REG_SZ", "/d", &launch, "/f"]);
+        } else {
+            command.args(["delete", AUTOSTART_KEY, "/v", AUTOSTART_VALUE, "/f"]);
+        }
+        let result = command.creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?;
+        if !result.status.success() { return Err("无法更新开机自启设置".into()); }
+        Ok(enabled)
+    }
+    #[cfg(not(windows))]
+    { let _ = enabled; Err("此平台暂不支持开机自启".into()) }
+}
+
+#[tauri::command]
+fn set_window_bounds(window: tauri::WebviewWindow, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let px = (x as f64 * scale).round() as i32;
+    let py = (y as f64 * scale).round() as i32;
+    let pw = (width as f64 * scale).round() as i32;
+    let ph = (height as f64 * scale).round() as i32;
+
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+        let hwnd = windows::Win32::Foundation::HWND(window.hwnd().map_err(|e| e.to_string())?.0);
+        unsafe { SetWindowPos(hwnd, None, px, py, pw, ph, SWP_NOACTIVATE | SWP_NOZORDER) }
+            .map_err(|e| e.to_string())
+    }
+
+    #[cfg(not(windows))]
+    {
+        window.set_position(tauri::PhysicalPosition::new(px, py)).map_err(|e| e.to_string())?;
+        window.set_size(tauri::PhysicalSize::new(pw as u32, ph as u32)).map_err(|e| e.to_string())
+    }
+}
+
 #[derive(Clone, Serialize)]
 struct KeyEventPayload {
     key: String,
@@ -31,6 +97,10 @@ struct MouseEventPayload {
     client_x: f64,
     #[serde(rename = "clientY")]
     client_y: f64,
+    #[serde(rename = "screenX")]
+    screen_x: f64,
+    #[serde(rename = "screenY")]
+    screen_y: f64,
 }
 
 #[derive(Clone, Serialize)]
@@ -149,7 +219,7 @@ fn start_global_input_listener(app: AppHandle) {
             }
             EventType::MouseMove { x, y } => {
                 MOUSE_EVENTS.fetch_add(1, Ordering::Relaxed);
-                if last_mouse.elapsed() < Duration::from_millis(20) { continue; }
+                if last_mouse.elapsed() < Duration::from_millis(10) { continue; }
                 last_mouse = Instant::now();
                 if let Some(window) = app.get_webview_window("main") {
                     let monitor = window.available_monitors().ok().and_then(|monitors| {
@@ -161,7 +231,14 @@ fn start_global_input_listener(app: AppHandle) {
                     if let (Some(monitor), Ok(pos), Ok(scale)) = (monitor, window.inner_position(), window.scale_factor()) {
                         let nx = ((x - monitor.position().x as f64) / monitor.size().width as f64 * 2.0 - 1.0).clamp(-1.0, 1.0);
                         let ny = ((y - monitor.position().y as f64) / monitor.size().height as f64 * 2.0 - 1.0).clamp(-1.0, 1.0);
-                        let _ = app.emit("global-mouse", MouseEventPayload { nx, ny, client_x: (x - pos.x as f64) / scale, client_y: (y - pos.y as f64) / scale });
+                        let _ = app.emit("global-mouse", MouseEventPayload {
+                            nx,
+                            ny,
+                            client_x: (x - pos.x as f64) / scale,
+                            client_y: (y - pos.y as f64) / scale,
+                            screen_x: x / scale,
+                            screen_y: y / scale,
+                        });
                     }
                 }
             }
@@ -229,14 +306,14 @@ fn start_mcp_server(app: AppHandle) {
             let result = match method {
                 "initialize" => json!({
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": { "name": "mephisto-pet", "version": "0.1.0" },
+                    "serverInfo": { "name": "yaya-pet", "version": "0.1.0" },
                     "capabilities": { "tools": {} }
                 }),
                 "tools/list" => json!({
                     "tools": [
                         {
                             "name": "set_mood",
-                            "description": "Switch Mephisto's expression/mood (normal, privacy, angry, bored, sleep, thinking, proud, elegant, alert, reject, dizzy)",
+                            "description": "Switch Yaya's expression/mood (normal, privacy, angry, bored, sleep, thinking, proud, elegant, alert, reject, dizzy)",
                             "inputSchema": {
                                 "type": "object",
                                 "properties": {
@@ -247,7 +324,7 @@ fn start_mcp_server(app: AppHandle) {
                         },
                         {
                             "name": "speak",
-                            "description": "Show a speech bubble above Mephisto",
+                            "description": "Show a speech bubble above Yaya",
                             "inputSchema": {
                                 "type": "object",
                                 "properties": {
@@ -290,7 +367,7 @@ fn start_mcp_server(app: AppHandle) {
                                     duration_ms: None,
                                 },
                             );
-                            json!({ "content": [{ "type": "text", "text": format!("Mephisto mood set to {}", mood) }] })
+                            json!({ "content": [{ "type": "text", "text": format!("Yaya mood set to {}", mood) }] })
                         }
                         "speak" => {
                             let text = args
@@ -308,7 +385,7 @@ fn start_mcp_server(app: AppHandle) {
                                     duration_ms,
                                 },
                             );
-                            json!({ "content": [{ "type": "text", "text": format!("Mephisto said: {}", text) }] })
+                            json!({ "content": [{ "type": "text", "text": format!("Yaya said: {}", text) }] })
                         }
                         _ => json!({ "content": [{ "type": "text", "text": "Unknown tool" }], "isError": true }),
                     }
@@ -338,9 +415,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| desktop::show(app)))
         .plugin(tauri_plugin_window_state::Builder::default()
-            .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION | tauri_plugin_window_state::StateFlags::SIZE)
+            .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
             .build())
-        .invoke_handler(tauri::generate_handler![desktop_ready])
+        .invoke_handler(tauri::generate_handler![desktop_ready, autostart_enabled, set_autostart_enabled, set_window_bounds])
         .setup(|app| {
             desktop::setup(app)?;
             let handle = app.handle().clone();
@@ -349,5 +426,5 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running Mephisto Pet");
+        .expect("error while running Yaya Pet");
 }

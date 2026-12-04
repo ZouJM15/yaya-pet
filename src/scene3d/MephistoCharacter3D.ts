@@ -4,6 +4,7 @@ import type {
   BeakStyle,
   BehaviorState3D,
   CharacterAppearance,
+  EdgeDockSide,
   EyeStyle3D,
   HeadTuftStyle,
   TailStyle,
@@ -418,10 +419,9 @@ function createPerkyRuffCollarGeometry(): THREE.BufferGeometry {
 
       positions.push(cosA * r, y, sinA * r);
 
-      const valley = 0.935 + 0.065 * wave * radialFactor;
-      const under = localY < 0 ? 0.93 : 1.0;
-      const shade = Math.min(1.0, valley * under);
-      colors.push(shade, shade, Math.min(1.0, shade * 1.01));
+      const valley = 0.96 + 0.04 * wave * radialFactor;
+      const shade = Math.min(1.0, valley);
+      colors.push(shade, shade, Math.min(1.0, shade * 1.005));
     }
   }
 
@@ -788,6 +788,17 @@ export class MephistoCharacter3D {
   // Idle asymmetry direction (-1 when mouse is on viewer-left, +1 when on viewer-right)
   private idleMouseSign: -1 | 1 = -1;
   private idleAsymBlend = 1.0;
+  private edgeDock: EdgeDockSide = 'none';
+  private edgeBlend = 0;
+  private edgeSignCur: -1 | 1 = -1;
+  private edgeNodPos = 0;
+  private edgeNodVel = 0;
+  private edgeHoverTarget = 0;
+  private edgeHoverCur = 0;
+  private edgePullTarget = 0;
+  private edgePullCur = 0;
+  private headShakePos = 0;
+  private headShakeVel = 0;
 
   // Chubby spring bounce, scooting body lean, & beak peck
   private bounceVel = 0;
@@ -855,7 +866,7 @@ export class MephistoCharacter3D {
     // 1. Grounded continuous pear torso
     const torsoMesh = new THREE.Mesh(createTorsoGeometry(), crowBodyMat);
     torsoMesh.castShadow = true;
-    torsoMesh.receiveShadow = true;
+    torsoMesh.receiveShadow = false;
     torsoMesh.name = 'MephistoTorso';
     this.torsoGroup.add(torsoMesh);
     this.torsoMesh = torsoMesh;
@@ -869,21 +880,21 @@ export class MephistoCharacter3D {
 
     // 4. Compact, plump rounded ruff collar (exclusive to Mephisto presets)
     const collarMesh = new THREE.Mesh(createPerkyRuffCollarGeometry(), ruffCollarMat);
-    collarMesh.position.set(0, 0.85, 0.015);
+    collarMesh.position.set(0, 0.85, 0.005);
     collarMesh.rotation.x = 0.08;
     collarMesh.castShadow = true;
-    collarMesh.receiveShadow = true;
+    collarMesh.receiveShadow = false;
     collarMesh.name = 'MephistoRuffCollar';
     this.torsoGroup.add(collarMesh);
     this.collarMesh = collarMesh;
 
     // 5. Compact sleek head flowing continuously from the neck
-    this.headGroup.position.set(0, 0.84, 0.015);
+    this.headGroup.position.set(0, 0.84, 0.005);
     this.torsoGroup.add(this.headGroup);
 
     const headMesh = new THREE.Mesh(createHeadGeometry(), crowBodyMat);
     headMesh.castShadow = true;
-    headMesh.receiveShadow = true;
+    headMesh.receiveShadow = false;
     headMesh.name = 'MephistoHead';
     this.headGroup.add(headMesh);
     this.headHitMesh = headMesh;
@@ -1192,9 +1203,12 @@ export class MephistoCharacter3D {
     return this.behaviorState;
   }
 
-  public setGrabOffset(x: number, y: number, tilt: number, dizzy: boolean): void {
-    this.grabOffsetTarget.set(x, y, 0);
-    this.grabTiltTarget = THREE.MathUtils.clamp(tilt, -0.25, 0.25);
+  public setGrabOffset(x: number, y: number, velX: number, dizzy: boolean): void {
+    const cx = THREE.MathUtils.clamp(x, -0.28, 0.28);
+    const cy = THREE.MathUtils.clamp(y, -0.04, 0.14);
+    this.grabOffsetTarget.set(cx, cy, 0);
+    this.grabTiltTarget = THREE.MathUtils.clamp(velX * 0.85, -0.22, 0.22);
+    this.headShakeVel = THREE.MathUtils.clamp(this.headShakeVel + velX * 14, -12, 12);
     this.heldDizzy = dizzy;
   }
 
@@ -1247,6 +1261,10 @@ export class MephistoCharacter3D {
     this.singMicRig.accentMat.color.set(hex);
   }
 
+  public getAppearance(): CharacterAppearance {
+    return { ...this.appearance };
+  }
+
   public setAppearance(next: CharacterAppearance): void {
     const prev = this.appearance;
     this.appearance = { ...next };
@@ -1296,6 +1314,48 @@ export class MephistoCharacter3D {
   public setIdleMouseSide(side: 'left' | 'right', active = true): void {
     this.idleMouseSign = side === 'left' ? -1 : 1;
     this.idleAsymBlend = active ? 1.0 : 0.0;
+  }
+
+  public setEdgeDock(dock: EdgeDockSide): void {
+    this.edgeDock = dock;
+    if (dock !== 'none') {
+      this.edgeSignCur = dock === 'left' ? -1 : 1;
+      this.edgeNodPos = 0;
+      this.edgeNodVel = 0;
+      this.edgeHoverTarget = 0;
+      this.edgePullTarget = 0;
+    } else {
+      this.edgeHoverTarget = 0;
+      this.edgePullTarget = 0;
+    }
+  }
+
+  public getEdgeDock(): EdgeDockSide {
+    return this.edgeDock;
+  }
+
+  public setEdgeHover(hovering: boolean): void {
+    this.edgeHoverTarget = hovering ? 1 : 0;
+  }
+
+  public setEdgePull(progress: number): void {
+    this.edgePullTarget = THREE.MathUtils.clamp(progress, 0, 1.25);
+  }
+
+  public triggerEdgeNod(): void {
+    this.edgeNodVel = Math.max(this.edgeNodVel, 2.3);
+  }
+
+  public getEdgeWingTipWorld(side: 'left' | 'right', out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    const sign = side === 'left' ? -1 : 1;
+    const pullT = THREE.MathUtils.smoothstep(this.edgePullCur, 0.45, 1.0);
+    out.set(
+      sign * THREE.MathUtils.lerp(0.46, 0.48, pullT),
+      THREE.MathUtils.lerp(0.98, 0.18, pullT),
+      THREE.MathUtils.lerp(0.35, 0.07, pullT)
+    );
+    return this.torsoGroup.localToWorld(out);
   }
 
   public setGazeTarget(nx: number, ny: number): void {
@@ -1439,7 +1499,7 @@ export class MephistoCharacter3D {
     // The embrace visibly squeezes the torso slimmer & elongates it taller while the head stays round.
     const g = this.grabLiftCur;
     this.torsoMesh.scale.set(1 - 0.17 * g, 1 + 0.19 * g, 1 - 0.13 * g);
-    this.collarMesh.position.set(0, 0.85 + 0.16 * g, 0.015);
+    this.collarMesh.position.set(0, 0.85 + 0.16 * g, 0.005);
     this.collarMesh.scale.set(1 - 0.09 * g, 1, 1 - 0.07 * g);
     this.shoulderAnchorLeft.position.set(-(0.39 - 0.065 * g), 0.72 + 0.13 * g, 0.05);
     this.shoulderAnchorRight.position.set(0.39 - 0.065 * g, 0.72 + 0.13 * g, 0.05);
@@ -1458,9 +1518,12 @@ export class MephistoCharacter3D {
     this.scootCurX += (this.scootTargetX - this.scootCurX) * scootRate;
     this.scootCurYaw += (this.scootTargetYaw - this.scootCurYaw) * scootRate;
 
+    const edgeTarget = this.edgeDock === 'none' ? 0 : 1;
+    this.edgeBlend += (edgeTarget - this.edgeBlend) * (1 - Math.exp(-12 * dt));
+
     const asym = this.faceMood === 'privacy'
       ? 0
-      : this.idleAsymBlend * (1 - Math.max(this.poseBlend.sleep, this.poseBlend.grabbed));
+      : this.idleAsymBlend * (1 - this.edgeBlend) * (1 - Math.max(this.poseBlend.sleep, this.poseBlend.grabbed));
     const mSign = this.idleMouseSign; // -1 when mouse is on viewer-left
 
     // 3. Beak peck envelope
@@ -1479,29 +1542,49 @@ export class MephistoCharacter3D {
     this.peckFwdZ += (this.peckFwdZTarget - this.peckFwdZ) * peckRate;
 
     const singSway = this.poseBlend.sing * Math.sin(this.elapsed * 6.2) * 0.065;
-    const grabSwayX = this.poseBlend.grabbed * Math.sin(this.elapsed * 5.0) * 0.08;
-    const grabTiltZ = this.poseBlend.grabbed * Math.cos(this.elapsed * 5.0) * 0.09;
-    const dizzySwayZ = this.poseBlend.dizzy * Math.sin(this.elapsed * 4.5) * 0.13;
-    const dizzySwayX = this.poseBlend.dizzy * Math.cos(this.elapsed * 4.5) * 0.08;
+    const grabSwayX = this.poseBlend.grabbed * Math.sin(this.elapsed * 5.0) * 0.06;
+    const grabTiltZ = this.poseBlend.grabbed * Math.cos(this.elapsed * 5.0) * 0.06;
+    const dizzySwayZ = this.poseBlend.dizzy * Math.sin(this.elapsed * 4.5) * 0.14;
 
-    this.rigGroup.scale.set(scaleXZ, scaleY, scaleXZ);
+    const shakeAcc = -185 * this.headShakePos - 13 * this.headShakeVel;
+    this.headShakeVel += shakeAcc * dt;
+    this.headShakePos += this.headShakeVel * dt;
+
+    this.edgeHoverCur += (this.edgeHoverTarget - this.edgeHoverCur) * (1 - Math.exp(-10 * dt));
+    const pullRate = this.edgePullTarget >= this.edgePullCur ? 22 : 13;
+    this.edgePullCur += (this.edgePullTarget - this.edgePullCur) * (1 - Math.exp(-pullRate * dt));
+    const pullRelax = THREE.MathUtils.smoothstep(this.edgePullCur, 0.35, 1.0);
+    const pullStretch = this.edgeBlend * Math.sin(Math.min(this.edgePullCur, 1) * Math.PI * 0.72) * 0.085;
+
+    const edgeLeanZ = this.edgeSignCur * 1.15 * (1 - pullRelax) * this.edgeBlend;
+    const edgeTurnY = -this.edgeSignCur * 0.10 * (1 - pullRelax) * this.edgeBlend;
+
+    const nodAcc = -240 * this.edgeNodPos - 22 * this.edgeNodVel;
+    this.edgeNodVel += nodAcc * dt;
+    this.edgeNodPos += this.edgeNodVel * dt;
+
+    this.root.position.x = -this.edgeSignCur * (this.edgeHoverCur * 0.20 + this.edgePullCur * 1.65) * this.edgeBlend;
+
+    this.rigGroup.scale.set(scaleXZ * (1 - pullStretch * 0.45), scaleY * (1 + pullStretch), scaleXZ * (1 - pullStretch * 0.45));
     this.rigGroup.position.set(
-      this.scootCurX + grabSwayX + this.grabOffset.x,
+      this.scootCurX * (1 - this.edgeBlend) + grabSwayX + this.grabOffset.x,
       Math.max(-0.06, this.bouncePos * THREE.MathUtils.lerp(0.10, 0.02, Math.max(this.poseBlend.sleep, this.poseBlend.waking))) +
         this.peckDipY * 0.30 +
-        this.grabLiftCur * 0.38 + this.grabOffset.y -
+        this.grabLiftCur * 0.14 + this.grabOffset.y -
         this.sleepSquashCur * 0.035,
       this.peckFwdZ * 0.55
     );
     const idleTorsoYaw = mSign * 0.10 * asym;
     this.rigGroup.rotation.set(
-      this.peckPitch * 0.36 + dizzySwayX,
-      idleTorsoYaw + this.scootCurYaw * 0.50 + this.peckYaw * 0.35,
-      -this.scootCurX * 0.12 +
+      this.peckPitch * 0.36,
+      idleTorsoYaw + this.scootCurYaw * 0.50 * (1 - this.edgeBlend) + this.peckYaw * 0.35 + edgeTurnY,
+      -this.scootCurX * 0.12 * (1 - this.edgeBlend) +
         Math.sin(this.petWigglePhase) * 0.055 * petFactor +
         singSway +
         grabTiltZ + this.grabTilt +
-        dizzySwayZ
+        dizzySwayZ +
+        this.headShakePos * 0.22 +
+        edgeLeanZ
     );
 
     // 4. Responsive eye gaze + state-specific head attitude
@@ -1512,9 +1595,13 @@ export class MephistoCharacter3D {
     this.gazeCurY += (activeGazeY - this.gazeCurY) * gazeRate;
 
     const singHeadPitch = -0.22 * this.poseBlend.sing;
-    const sleepHeadPitch = 0.22 * this.poseBlend.sleep;
+    const sleepHeadPitch = 0.22 * this.poseBlend.sleep * (1 - this.edgeBlend);
     const wakingHeadPitch = 0.08 * this.poseBlend.waking;
     const angryHeadPitch = 0.07 * this.poseBlend.angry;
+    const gazeHeadFollow = this.faceMood === 'privacy' ? 0 : 1 - this.poseBlend.sleep * (1 - this.edgeBlend);
+    const gazeHeadYaw = this.gazeCurX * THREE.MathUtils.lerp(0.12, 0.52, this.edgeBlend) * gazeHeadFollow;
+    const gazeHeadPitch = this.gazeCurY * THREE.MathUtils.lerp(0.08, 0.36, this.edgeBlend) * gazeHeadFollow;
+    const edgeHeadRoll = -this.edgeSignCur * 0.32 * (1 - pullRelax) * this.edgeBlend;
 
     this.headGroup.position.set(
       0,
@@ -1523,7 +1610,7 @@ export class MephistoCharacter3D {
         this.peckDipY * 0.42 -
         petFactor * 0.025 -
         this.sleepSquashCur * 0.04,
-      0.015 + this.peckFwdZ * 0.40 + this.sleepSquashCur * 0.03
+      0.005 + this.peckFwdZ * 0.40 + this.sleepSquashCur * 0.03
     );
     const idleHeadPitch = 0.03 * asym;
     const idleHeadYaw = -mSign * 0.09 * asym;
@@ -1535,13 +1622,17 @@ export class MephistoCharacter3D {
         wakingHeadPitch +
         angryHeadPitch +
         this.peckPitch * 0.58 -
-        petFactor * 0.07,
-      idleHeadYaw + this.peckYaw * 0.60,
+        petFactor * 0.07 +
+        gazeHeadPitch +
+        this.edgeNodPos * this.edgeBlend,
+      idleHeadYaw + this.peckYaw * 0.60 + gazeHeadYaw,
       idleHeadRoll +
         Math.sin(this.petWigglePhase) * 0.11 * petFactor +
         singSway * 0.9 -
         this.sleepSquashCur * 0.08 +
-        dizzySwayZ * 0.8
+        dizzySwayZ * 0.72 +
+        THREE.MathUtils.clamp(this.headShakePos * 0.65, -0.45, 0.45) +
+        edgeHeadRoll
     );
 
     // Springy secondary motion on the 3-feather crown tuft

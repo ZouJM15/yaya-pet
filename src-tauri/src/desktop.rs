@@ -1,4 +1,4 @@
-use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder, AppHandle, Emitter, Manager};
+use tauri::{menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent}, AppHandle, Emitter, Manager};
 
 #[cfg(windows)]
 pub struct PasswordDetector {
@@ -43,42 +43,63 @@ pub fn show(app: &AppHandle) {
 }
 
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let show_item = MenuItem::with_id(app, "show", "显示小梅", true, None::<&str>)?;
-    let hide_item = MenuItem::with_id(app, "hide", "隐藏小梅", true, None::<&str>)?;
+    let is_visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+    let visibility_item = MenuItem::with_id(app, "toggle_visibility", if is_visible { "隐藏鸦鸦" } else { "显示鸦鸦" }, true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "打开设置", true, None::<&str>)?;
-    let privacy = MenuItem::with_id(app, "privacy", "切换手动隐私", true, None::<&str>)?;
-    let auto = MenuItem::with_id(app, "auto", "恢复自动行为", true, None::<&str>)?;
     let reset = MenuItem::with_id(app, "reset", "找回屏幕中央", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &hide_item, &settings, &privacy, &auto, &reset, &quit])?;
+    let menu = Menu::with_items(app, &[&visibility_item, &settings, &reset, &quit])?;
 
-    let mut rgba = vec![0u8; 32 * 32 * 4];
-    for y in 0i32..32 {
-        for x in 0i32..32 {
-            let body = (x - 16).pow(2) + (y - 17).pow(2) < 196;
-            let eye = ((x - 10).pow(2) + (y - 14).pow(2) < 8) || ((x - 22).pow(2) + (y - 14).pow(2) < 8);
-            let i = ((y * 32 + x) * 4) as usize;
-            if body { rgba[i..i + 4].copy_from_slice(if eye { &[226, 58, 78, 255] } else { &[36, 37, 44, 255] }); }
-        }
-    }
-    let icon = tauri::image::Image::new_owned(rgba, 32, 32);
-    TrayIconBuilder::with_id("mephisto")
+    let icon = tauri::include_image!("./icons/32x32.png");
+    let visibility_for_menu = visibility_item.clone();
+    let visibility_for_tray = visibility_item.clone();
+    TrayIconBuilder::with_id("yaya")
         .icon(icon)
-        .tooltip("梅菲斯特桌宠")
+        .tooltip("鸦鸦桌宠")
         .menu(&menu)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => show(app),
-            "hide" => {
-                let _ = app.emit("desktop-visibility", false);
-                if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
+        .on_menu_event(move |app, event| match event.id.as_ref() {
+            "toggle_visibility" => {
+                if let Some(w) = app.get_webview_window("main") {
+                    if w.is_visible().unwrap_or(false) {
+                        let _ = app.emit("desktop-visibility", false);
+                        let _ = w.hide();
+                        let _ = visibility_for_menu.set_text("显示鸦鸦");
+                    } else {
+                        show(app);
+                        let _ = visibility_for_menu.set_text("隐藏鸦鸦");
+                    }
+                }
             },
-            "reset" => { show(app); if let Some(w) = app.get_webview_window("main") { let _ = w.center(); } },
+            "settings" => {
+                show(app);
+                let _ = visibility_for_menu.set_text("隐藏鸦鸦");
+                let _ = app.emit("desktop-action", "settings");
+            },
+            "reset" => {
+                show(app);
+                let _ = visibility_for_menu.set_text("隐藏鸦鸦");
+                let _ = app.emit("desktop-action", "reset");
+                if let Some(w) = app.get_webview_window("main") { let _ = w.center(); }
+            },
             "quit" => app.exit(0),
-            action => { show(app); let _ = app.emit("desktop-action", action); },
+            _ => {},
+        })
+        .on_tray_icon_event(move |tray, event| {
+            if matches!(event, TrayIconEvent::Enter { .. } | TrayIconEvent::Click { .. }) {
+                let visible = tray.app_handle().get_webview_window("main")
+                    .and_then(|w| w.is_visible().ok()).unwrap_or(false);
+                let _ = visibility_for_tray.set_text(if visible { "隐藏鸦鸦" } else { "显示鸦鸦" });
+            }
         })
         .build(app)?;
 
     if let Some(window) = app.get_webview_window("main") {
+        let visibility_for_window = visibility_item.clone();
+        window.on_window_event(move |event| match event {
+            tauri::WindowEvent::CloseRequested { .. } => { let _ = visibility_for_window.set_text("显示鸦鸦"); },
+            tauri::WindowEvent::Focused(true) => { let _ = visibility_for_window.set_text("隐藏鸦鸦"); },
+            _ => {},
+        });
         if let (Ok(pos), Ok(size), Ok(monitors)) = (window.outer_position(), window.outer_size(), window.available_monitors()) {
             let visible = monitors.iter().any(|m| {
                 let p = m.position(); let s = m.size();

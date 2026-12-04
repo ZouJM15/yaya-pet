@@ -2116,21 +2116,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mephisto-pet"
-version = "0.1.0"
-dependencies = [
- "rdev",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
- "tauri-plugin-window-state",
- "tiny_http",
- "windows 0.61.3",
-]
-
-[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4759,6 +4744,21 @@ dependencies = [
  "libc",
  "once_cell",
  "pkg-config",
+]
+
+[[package]]
+name = "yaya-pet"
+version = "0.1.0"
+dependencies = [
+ "rdev",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-window-state",
+ "tiny_http",
+ "windows 0.61.3",
 ]
 
 [[package]]

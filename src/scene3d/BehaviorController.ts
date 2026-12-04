@@ -6,6 +6,7 @@ export class BehaviorController {
   public preview = false;
   public privacy = false;
   public held = false;
+  public edgeDocked = false;
   public shakeEnergy = 0;
   public stunned = false;
   private idleSeconds = 0;
@@ -48,6 +49,22 @@ export class BehaviorController {
     if (Number.isFinite(seconds) && seconds > 0 && seconds <= 5) this.songDuration = seconds;
   }
 
+  public setEdgeDocked(docked: boolean): void {
+    if (this.edgeDocked === docked) return;
+    this.edgeDocked = docked;
+    if (docked) {
+      this.preview = false;
+      this.held = false;
+      this.stunned = false;
+      this.shakeEnergy = 0;
+      this.caws = [];
+      this.enter('idle');
+      this.resetIdle();
+    } else {
+      this.resume();
+    }
+  }
+
   public work(): void {
     if (this.preview) return;
     this.resetIdle();
@@ -65,7 +82,7 @@ export class BehaviorController {
   }
 
   public sing(): void {
-    if (this.preview || this.privacy || this.held || this.state === 'dizzy' || this.state === 'sing') return;
+    if (this.preview || this.edgeDocked || this.privacy || this.held || this.state === 'dizzy' || this.state === 'sing') return;
     this.resetIdle();
     this.songConsidered = true;
     this.enter('sing', this.songDuration);
@@ -76,7 +93,7 @@ export class BehaviorController {
   }
 
   public caw(): void {
-    if (this.preview || this.privacy || this.held || this.state === 'sing') return;
+    if (this.preview || this.edgeDocked || this.privacy || this.held || this.state === 'sing') return;
     this.work();
     this.caws = this.caws.filter(t => this.time - t <= 4);
     this.caws.push(this.time);
@@ -87,7 +104,7 @@ export class BehaviorController {
   }
 
   public grab(): boolean {
-    if (this.preview || this.privacy || this.state === 'dizzy' || this.state === 'sing') return false;
+    if (this.preview || this.edgeDocked || this.privacy || this.state === 'dizzy' || this.state === 'sing') return false;
     this.resetIdle();
     this.held = true;
     this.stunned = false;
@@ -138,7 +155,7 @@ export class BehaviorController {
         } else this.enter('idle');
       }
     }
-    if (this.state !== 'idle' || this.privacy) return;
+    if (this.state !== 'idle' || this.privacy || this.edgeDocked) return;
     if (this.idleSeconds >= 30) this.enter('sleep');
     else if (this.idleSeconds >= 15 && !this.songConsidered) {
       this.songConsidered = true;

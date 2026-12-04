@@ -313,6 +313,12 @@ export class KeyboardMouse3D {
   private leftBtnTarget = 0;
   private rightBtnTarget = 0;
   private wheelSpinVel = 0;
+  private dragSwayXTarget = 0;
+  private dragSwayYTarget = 0;
+  private dragSwayX = 0;
+  private dragSwayY = 0;
+  private dragSwayVelX = 0;
+  private dragSwayVelY = 0;
 
   private readonly tmpVec = new THREE.Vector3();
 
@@ -722,6 +728,16 @@ export class KeyboardMouse3D {
     };
   }
 
+  public getSettingsAnchorWorld(out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    // Place near top edge of the keyboard on the side opposite the mouse so it never covers the mouse or lower corners.
+    const mouseSide = this.getMouseViewerSide();
+    const sideSign = mouseSide === 'left' ? 1 : -1;
+    const anchorX = sideSign * (this.boardWidth * 0.5 - 0.04);
+    const anchorZ = -0.04 - 0.04;
+    return out.set(anchorX, 0.36, anchorZ);
+  }
+
   public setKeyPressed(code: string, pressed: boolean): boolean {
     const runtime = this.keycaps.get(code);
     if (!runtime) return false;
@@ -809,7 +825,29 @@ export class KeyboardMouse3D {
     return out;
   }
 
+  public setDragSway(vx: number, vy: number): void {
+    // Inverted trailing lag so dragging Mephisto swings the suspended keyboard realistically behind motion.
+    this.dragSwayXTarget = THREE.MathUtils.clamp(-vx * 0.00024, -0.34, 0.34);
+    this.dragSwayYTarget = THREE.MathUtils.clamp(vy * 0.00014, -0.14, 0.14);
+  }
+
   public update(dt: number): void {
+    const swayAccX = 115 * (this.dragSwayXTarget - this.dragSwayX) - 12 * this.dragSwayVelX;
+    const swayAccY = 115 * (this.dragSwayYTarget - this.dragSwayY) - 12 * this.dragSwayVelY;
+    this.dragSwayVelX += swayAccX * dt;
+    this.dragSwayVelY += swayAccY * dt;
+    this.dragSwayX += this.dragSwayVelX * dt;
+    this.dragSwayY += this.dragSwayVelY * dt;
+    this.dragSwayXTarget *= Math.exp(-10 * dt);
+    this.dragSwayYTarget *= Math.exp(-10 * dt);
+
+    this.root.position.set(this.dragSwayX * 0.65, Math.max(-0.08, this.dragSwayY * 0.35), 0);
+    this.root.rotation.set(
+      THREE.MathUtils.clamp(this.dragSwayY * 0.32, -0.10, 0.10),
+      THREE.MathUtils.clamp(this.dragSwayX * 0.24, -0.14, 0.14),
+      THREE.MathUtils.clamp(-this.dragSwayX * 0.55, -0.22, 0.22)
+    );
+
     const pal = this.activePalette;
     const activeColor = new THREE.Color(pal.activeEmissive);
 

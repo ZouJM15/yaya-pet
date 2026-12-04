@@ -120,3 +120,24 @@ test('preview remains fixed until automatic behavior is explicitly resumed', () 
   pet.resume(); advance(pet, 1);
   assert.equal(pet.state, 'idle');
 });
+
+test('edge docked state blocks sleep, singing, caw, and grab while keeping work, touch, and anger expressions', () => {
+  const pet = new BehaviorController(() => 0);
+  pet.setEdgeDocked(true);
+  assert.equal(pet.state, 'idle');
+  advance(pet, 45);
+  assert.equal(pet.state, 'idle');
+  pet.sing();
+  assert.equal(pet.state, 'idle');
+  assert.equal(pet.grab(), false);
+  pet.work();
+  assert.equal(pet.state, 'work');
+  pet.touch();
+  assert.equal(pet.state, 'happy');
+  pet.anger();
+  assert.equal(pet.state, 'angry');
+  pet.setEdgeDocked(false);
+  assert.equal(pet.state, 'idle');
+  assert.equal(pet.grab(), true);
+  assert.equal(pet.state, 'grabbed');
+});

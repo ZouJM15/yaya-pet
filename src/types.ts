@@ -80,6 +80,10 @@ export interface PetPresetItem {
 
 export type PeckMode = 'off' | 'nearby' | 'custom';
 
+export type EdgeDockSide = 'none' | 'left' | 'right';
+
+export type BubbleTheme = 'light' | 'dark';
+
 export type ControlTabId = 'pet' | 'keyboard' | 'peck' | 'audio' | 'privacy' | 'interact';
 
 export interface KeyEventPayload {
@@ -93,6 +97,8 @@ export interface MouseEventPayload {
   nx: number;
   /** Normalized -1..1 vertical */
   ny: number;
+  screenX?: number;
+  screenY?: number;
 }
 
 export interface MouseClickPayload {

@@ -4,12 +4,12 @@ import type { FixedSoundEffect } from './soundEffects';
 import { formatKeyBubbleLabel, normalizeKeyCode3D } from './scene3d/keyboardData';
 import { MephistoScene3D } from './scene3d/MephistoScene3D';
 import type {
-  BeakStyle,
   BehaviorState3D,
+  BubbleTheme,
   CanvasTheme,
   CharacterAppearance,
-  CharacterPresetId,
   ControlTabId,
+  EdgeDockSide,
   HeadTuftStyle,
   KeyboardColorMode,
   KeyboardColorVariant,
@@ -27,6 +27,17 @@ import type {
   TailStyle,
 } from './types';
 
+const PET_W = 360;
+const PET_H = 350;
+const EDGE_H = 350;
+const POPOVER_W = 400;
+const POPOVER_H = 448;
+const DESKTOP_W = PET_W + POPOVER_W * 2;
+const DESKTOP_H = POPOVER_H;
+// The visible bird and keyboard sit inside the transparent 350px canvas.
+const PET_TOP_TRANSPARENT = 42;
+const PET_BOTTOM_TRANSPARENT = 48;
+
 const LAYOUT_LABELS: Record<KeyboardLayoutId, string> = {
   '65': '65%',
   '98': '98键',
@@ -34,20 +45,7 @@ const LAYOUT_LABELS: Record<KeyboardLayoutId, string> = {
   macbook: 'MacBook',
 };
 
-const PRESET_APPEARANCES: Record<Exclude<CharacterPresetId, 'custom'>, CharacterAppearance> = {
-  chick: {
-    preset: 'chick',
-    featherColor: '#f7d560',
-    wingColor: '#f7d560',
-    beakColor: '#e58b2c',
-    beakStyle: 'sharp',
-    scleraColor: '#f5f6fa',
-    pupilColor: '#1a1b22',
-    tuftStyle: 'split',
-    tuftColor: '#f7d560',
-    tailStyle: 'split2',
-    tailColor: '#f7d560',
-  },
+const PRESET_APPEARANCES: Record<'mephisto-dark' | 'mephisto-white', CharacterAppearance> = {
   'mephisto-dark': {
     preset: 'mephisto-dark',
     featherColor: '#24252c',
@@ -79,18 +77,8 @@ const PRESET_APPEARANCES: Record<Exclude<CharacterPresetId, 'custom'>, Character
 function createDefaultPresets(): PetPresetItem[] {
   return [
     {
-      id: 'chick',
-      name: '小鸡',
-      builtIn: true,
-      appearance: { ...PRESET_APPEARANCES.chick },
-      keyboardColorMode: 'custom',
-      keyboardVariant: 'light',
-      keycapTheme: 'retro',
-      micColorMode: 'animal',
-    },
-    {
       id: 'mephisto-dark',
-      name: '梅菲斯特·黑灰',
+      name: '黑鸦',
       builtIn: true,
       appearance: { ...PRESET_APPEARANCES['mephisto-dark'] },
       keyboardColorMode: 'follow',
@@ -100,7 +88,7 @@ function createDefaultPresets(): PetPresetItem[] {
     },
     {
       id: 'mephisto-white',
-      name: '梅菲斯特·白梅',
+      name: '白鸦',
       builtIn: true,
       appearance: { ...PRESET_APPEARANCES['mephisto-white'] },
       keyboardColorMode: 'follow',
@@ -125,10 +113,18 @@ const BEHAVIOR_PREVIEW_ITEMS: { id: BehaviorState3D; title: string; desc: string
   { id: 'dizzy', title: '眩晕', desc: '摇晕状态' },
 ];
 
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function clampPetWindowY(y: number, top: number, bottom: number): number {
+  return clamp(y, top - PET_TOP_TRANSPARENT, bottom - PET_H + PET_BOTTOM_TRANSPARENT);
+}
+
 class MephistoApp {
   private readonly isTauri = '__TAURI_INTERNALS__' in window;
 
-  private appearance: CharacterAppearance = { ...PRESET_APPEARANCES.chick };
+  private appearance: CharacterAppearance = { ...PRESET_APPEARANCES['mephisto-dark'] };
   private pupilRoundness = 1.0;
   private previewBehavior: BehaviorState3D = 'idle';
   private prevBehaviorState: BehaviorState3D = 'idle';
@@ -141,11 +137,11 @@ class MephistoApp {
   private layoutId: KeyboardLayoutId = '98';
   private orientation: KeyboardOrientation = 'mephisto';
   private keycapTheme: KeycapThemeId = 'retro';
-  private keyboardColorMode: KeyboardColorMode = 'custom';
+  private keyboardColorMode: KeyboardColorMode = 'follow';
   private keyboardVariant: KeyboardColorVariant = 'light';
   private micColorMode: MicColorMode = 'animal';
   private presets: PetPresetItem[] = createDefaultPresets();
-  private activePresetId = 'chick';
+  private activePresetId = 'mephisto-dark';
   private draggingPresetId: string | null = null;
   private peckMode: PeckMode = 'nearby';
   private customPeckKeys: string[] = ['Space', 'Enter', 'Backspace'];
@@ -153,13 +149,48 @@ class MephistoApp {
   private activeTab: ControlTabId = 'pet';
   private privacyMode = false;
   private showKeyBubbles = true;
+  private bubbleTheme: BubbleTheme = 'light';
   private autoDemo = false;
-  private autoRotate = false;
-  private tauriCompact = false;
+  private autostartEnabled = false;
+  private autostartBusy = false;
+
+  // Stage-less desktop pet + popover + edge dock state
+  private settingsOpen = false;
+  private settingsStageOffsetY = 0;
+  private settingsSwitchTask: Promise<void> = Promise.resolve();
+  private popoverSide: 'left' | 'right' = 'right';
+  private edgeDock: EdgeDockSide = 'none';
+  private edgePullActive = false;
+  private gearDwellVisible = false;
+  private gearDwellTimer: number | null = null;
+  private hoverActionHovered = false;
+  private hoverActionTimer: number | null = null;
+  private lastScreenMouseNx = 0;
+
+  // Tauri window management & smooth pointer-tracked drag + magnetic edge dock
+  private tauriWin: Awaited<ReturnType<typeof import('@tauri-apps/api/window')['getCurrentWindow']>> | null = null;
+  private dragMode: 'none' | 'pet' | 'keyboard' | 'edge' = 'none';
+  private dragOffsetX = 0;
+  private dragOffsetY = 0;
+  private dragLastScreenX = 0;
+  private dragLastScreenY = 0;
+  private dragLastMoveAt = 0;
+  private dragMonitors: { left: number; top: number; right: number; bottom: number }[] = [];
+  private pendingDragPos: { x: number; y: number } | null = null;
+  private isApplyingDragPos = false;
+  private dragPositionTask: Promise<void> | null = null;
+  private isLeftMouseHeld = false;
+  private readonly lastKeyDispatch = new Map<string, { source: 'local' | 'global'; at: number }>();
+  private programmaticWindowOp = false;
+  private moveSettleTimer: number | null = null;
 
   private scene3D!: MephistoScene3D;
   private audio!: MephistoAudio;
 
+  private workspaceEl!: HTMLElement;
+  private stageCardEl!: HTMLElement;
+  private popoverEl!: HTMLElement;
+  private gearBtnEl!: HTMLButtonElement;
   private speechBubble!: HTMLDivElement;
   private keyBubbleLayer!: HTMLDivElement;
   private statusSummaryEl!: HTMLElement;
@@ -168,7 +199,6 @@ class MephistoApp {
   private bubbleTimer: number | null = null;
 
   constructor() {
-    this.tauriCompact = this.isTauri;
     this.restorePreferences();
     this.mountUI();
     this.audio = new MephistoAudio(() => {
@@ -184,6 +214,7 @@ class MephistoApp {
     this.syncUIState();
 
     if (this.isTauri) {
+      document.documentElement.classList.add('tauri-desktop');
       document.body.classList.add('tauri-mode');
       void this.initTauriBridge();
     }
@@ -192,297 +223,266 @@ class MephistoApp {
   private mountUI(): void {
     const app = document.getElementById('app')!;
     app.innerHTML = `
-      <div class="studio-shell" id="studio-shell">
-        <!-- Top Studio Bar -->
-        <header class="top-bar" id="top-bar">
-          <div class="brand-caption">
-            <span class="brand-dot"></span>
-            <span class="brand-title">Mephisto</span>
-            <span class="brand-sub">实时羽翼 · 键鼠互动 · 自定义外观</span>
-          </div>
-          <div class="top-actions">
-            <div class="seg-group" role="group" aria-label="画布明暗">
-              <button class="seg-btn" data-canvas="dark">深色</button>
-              <button class="seg-btn active" data-canvas="light">浅色</button>
-            </div>
-            ${
-              this.isTauri
-                ? `<button class="compact-toggle-btn" id="btn-collapse-tauri" title="收起为透明桌宠">收起</button>`
-                : ''
-            }
-          </div>
-        </header>
-
-        <!-- Main Interactive 3D Stage -->
-        <main class="stage-card" id="stage-card">
-          <div class="stage-overlay-top">
-            <div></div>
-            <div class="stage-quick-pills">
-              <button class="stage-pill" id="btn-open-lookbook">定妆照</button>
-              <button class="stage-pill" id="btn-auto-demo">
-                <span class="pill-dot"></span>演示
-              </button>
-              <button class="stage-pill" id="btn-auto-rotate">自动旋转</button>
-              <button class="stage-pill" id="btn-reset-cam" title="复位默认视角">复位</button>
-            </div>
-          </div>
-
+      <div class="pet-workspace popover-right" id="pet-workspace">
+        <!-- Transparent Floating 3D Pet Stage (no chrome / border) -->
+        <main class="pet-stage" id="stage-card">
           <div class="speech-bubble" id="speech-bubble">嘎！</div>
           <div class="key-bubble-layer" id="key-bubble-layer"></div>
-
           <div class="stage-3d-host" id="stage-3d"></div>
-
-          <div class="stage-overlay-bottom">
-            <div class="stage-nav-hint">长按右键旋转 · 滚轮缩放</div>
-            <div class="stage-status-line" id="stage-status-line"></div>
-          </div>
-
-          <button class="tauri-expand-fab" id="btn-expand-tauri" title="展开控制台">
-            ⚙ 设置
-          </button>
+          <button class="pet-gear-btn" id="btn-settings-gear" title="打开 / 收起设置">⚙</button>
         </main>
 
-        <!-- Bottom Tabbed Configurator Deck -->
-        <section class="control-deck" id="control-deck">
+        <!-- Floating Popover Settings Panel beside the Pet -->
+        <aside class="settings-popover collapsed" id="settings-popover">
+          <header class="popover-header" id="popover-header">
+            <div class="popover-brand">
+              <span class="brand-dot"></span>
+              <span class="popover-title">鸦鸦设置</span>
+            </div>
+            <div class="popover-tools">
+              <button class="mini-icon-btn" id="btn-auto-demo" title="自动演示">演示</button>
+              <button class="mini-icon-btn" id="btn-reset-cam" title="复位视角">复位</button>
+              <button class="mini-icon-btn close" id="btn-close-settings" title="关闭设置">✕</button>
+            </div>
+          </header>
+
           <nav class="deck-tabs" role="tablist">
-            <button class="deck-tab active" data-tab="pet">🐣 宠物设定</button>
-            <button class="deck-tab" data-tab="keyboard">⌨ 键盘布局</button>
-            <button class="deck-tab" data-tab="peck">🐦 鸟喙啄键</button>
-            <button class="deck-tab" data-tab="audio">🔊 音效开关</button>
-            <button class="deck-tab" data-tab="privacy">🙈 隐私设置</button>
-            <button class="deck-tab" data-tab="interact">✦ 互动</button>
+            <button class="deck-tab active" data-tab="pet">宠物</button>
+            <button class="deck-tab" data-tab="keyboard">键盘</button>
+            <button class="deck-tab" data-tab="peck">啄键</button>
+            <button class="deck-tab" data-tab="audio">音效</button>
+            <button class="deck-tab" data-tab="privacy">通用</button>
           </nav>
 
-          <!-- Tab 1: Pet Settings (Appearance + Keyboard Color + Custom Voice) -->
-          <div class="deck-pane" data-pane="pet">
-            <div class="setting-card">
-              <div class="setting-row">
-                <span class="row-label">宠物设定</span>
-                <div class="setting-controls">
-                  <div class="chip-group" id="preset-list"></div>
-                  <input class="custom-name-input" id="custom-preset-name" type="text" maxlength="12" value="小鸡" placeholder="预设名称" aria-label="预设名称" />
-                  <button class="chip-btn" id="btn-save-custom">💾 保存</button>
-                  <button class="chip-btn accent" id="btn-new-preset">+ 新建</button>
-                </div>
-              </div>
-              <div class="setting-row">
-                <span class="row-label">身体配色</span>
-                <div class="setting-controls">
-                  <label class="color-chip">羽毛 <input type="color" id="color-feather" value="#f7d560" aria-label="羽毛颜色" /></label>
-                  <label class="color-chip">翅膀 <input type="color" id="color-wing" value="#f7d560" aria-label="翅膀颜色" /></label>
-                  <label class="color-chip">嘴巴 <input type="color" id="color-beak" value="#e58b2c" aria-label="嘴巴颜色" /></label>
-                </div>
-              </div>
-              <div class="setting-row">
-                <span class="row-label">鸟喙形状</span>
-                <div class="setting-controls">
-                  <button class="chip-btn" data-beak="rounded">圆润</button>
-                  <button class="chip-btn active" data-beak="sharp">尖锐</button>
-                  <button class="chip-btn" data-beak="chubby">短萌</button>
-                </div>
-              </div>
-              <div class="setting-row">
-                <span class="row-label">眼睛</span>
-                <div class="setting-controls">
-                  <div class="chip-group hidden" id="mephisto-eye-presets">
-                    <button class="chip-btn" data-mephisto-eye="dark-ruby">红眼黑瞳</button>
-                    <button class="chip-btn" data-mephisto-eye="dark-crimson">白眼深红瞳</button>
-                    <button class="chip-btn" data-mephisto-eye="white-ruby">白眼红瞳</button>
-                    <button class="chip-btn" data-mephisto-eye="white-crimson">白眼深红瞳</button>
+          <div class="popover-body">
+            <!-- Tab 1: Pet Settings -->
+            <div class="deck-pane" data-pane="pet">
+              <div class="setting-card">
+                <div class="setting-row">
+                  <span class="row-label">宠物设定</span>
+                  <div class="setting-controls">
+                    <div class="chip-group" id="preset-list"></div>
                   </div>
-                  <label class="color-chip">眼仁 <input type="color" id="color-sclera" value="#f5f6fa" aria-label="眼仁颜色" /></label>
-                  <label class="color-chip">瞳孔 <input type="color" id="color-pupil" value="#1a1b22" aria-label="瞳孔颜色" /></label>
-                  <label class="pupil-control" id="pupil-control">
-                    细
-                    <input id="pupil-roundness" type="range" min="0" max="100" value="100" aria-label="瞳孔圆润程度" />
-                    圆
-                  </label>
                 </div>
-              </div>
-              <div class="setting-row">
-                <span class="row-label">头顶羽</span>
-                <div class="setting-controls">
-                  <button class="chip-btn active" data-tuft="split">两半</button>
-                  <button class="chip-btn" data-tuft="trio">三撮</button>
-                  <button class="chip-btn" data-tuft="single">单羽</button>
-                  <button class="chip-btn" data-tuft="none">无</button>
-                  <label class="color-chip">颜色 <input type="color" id="color-tuft" value="#f7d560" aria-label="头顶颜色" /></label>
-                </div>
-              </div>
-              <div class="setting-row">
-                <span class="row-label">尾巴羽</span>
-                <div class="setting-controls">
-                  <button class="chip-btn active" data-tail="split2">两半</button>
-                  <button class="chip-btn" data-tail="fan3">三羽</button>
-                  <button class="chip-btn" data-tail="plume">短尾</button>
-                  <button class="chip-btn" data-tail="none">无</button>
-                  <label class="color-chip">颜色 <input type="color" id="color-tail" value="#f7d560" aria-label="尾巴颜色" /></label>
-                </div>
-              </div>
-            </div>
-
-            <div class="setting-card">
-              <div class="setting-row">
-                <span class="row-label">专属声音</span>
-                <div class="setting-controls audio-settings">
-                  <div class="audio-grid">
-                    <div class="audio-item">
-                      <span>♪ 歌声 (≤5s)</span>
-                      <label class="audio-upload-btn">上传音频<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="song" aria-label="上传歌声" /></label>
-                      <small data-audio-info="song"></small>
-                      <button type="button" data-audio-clear="song">清除</button>
-                      <button type="button" class="chip-btn mini accent" id="btn-song-sing">唱歌</button>
+                <div class="setting-row">
+                  <span class="row-label">眼睛</span>
+                  <div class="setting-controls">
+                    <div class="chip-group" id="mephisto-eye-presets">
+                      <button class="chip-btn mini" data-mephisto-eye="dark-ruby">红眼黑瞳</button>
+                      <button class="chip-btn mini active" data-mephisto-eye="dark-crimson">白眼深红瞳</button>
+                      <button class="chip-btn mini" data-mephisto-eye="white-ruby">白眼红瞳</button>
+                      <button class="chip-btn mini" data-mephisto-eye="white-crimson">白眼深红瞳</button>
                     </div>
-                    <div class="audio-item">
-                      <span>🐦 双击叫声</span>
-                      <label class="audio-upload-btn">上传音频<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="caw" aria-label="上传叫声" /></label>
-                      <small data-audio-info="caw"></small>
-                      <button type="button" data-audio-clear="caw">清除</button>
-                      <button type="button" class="chip-btn mini accent" id="btn-caw-chirp">鸣叫</button>
+                    <label class="pupil-control" id="pupil-control">
+                      细
+                      <input id="pupil-roundness" type="range" min="0" max="100" value="100" aria-label="瞳孔圆润程度" />
+                      圆
+                    </label>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="row-label">头顶羽</span>
+                  <div class="setting-controls">
+                    <button class="chip-btn mini active" data-tuft="trio">有</button>
+                    <button class="chip-btn mini" data-tuft="none">无</button>
+                    <span class="row-label" style="margin-left:8px;">尾巴羽</span>
+                    <button class="chip-btn mini active" data-tail="fan3">有</button>
+                    <button class="chip-btn mini" data-tail="none">无</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="setting-card">
+                <div class="setting-row setting-row-stacked">
+                  <span class="row-label">专属声音</span>
+                  <div class="setting-controls audio-settings">
+                    <div class="audio-grid">
+                      <div class="audio-item">
+                        <div class="audio-item-head">
+                          <span class="audio-item-title">歌声 (≤5s)</span>
+                          <small data-audio-info="song"></small>
+                        </div>
+                        <div class="audio-item-actions">
+                          <label class="audio-upload-btn">上传音频<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="song" aria-label="上传歌声" /></label>
+                          <button type="button" class="audio-clear-btn" data-audio-clear="song">清除</button>
+                          <button type="button" class="chip-btn mini accent audio-play-btn" id="btn-song-sing">唱歌</button>
+                        </div>
+                      </div>
+                      <div class="audio-item">
+                        <div class="audio-item-head">
+                          <span class="audio-item-title">双击叫声</span>
+                          <small data-audio-info="caw"></small>
+                        </div>
+                        <div class="audio-item-actions">
+                          <label class="audio-upload-btn">上传音频<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="caw" aria-label="上传叫声" /></label>
+                          <button type="button" class="audio-clear-btn" data-audio-clear="caw">清除</button>
+                          <button type="button" class="chip-btn mini accent audio-play-btn" id="btn-caw-chirp">鸣叫</button>
+                        </div>
+                      </div>
+                    </div>
+                    <span class="pane-tip audio-status-tip" id="audio-message" role="status"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 2: Keyboard Layout -->
+            <div class="deck-pane hidden" data-pane="keyboard">
+              <div class="setting-card">
+                <div class="setting-row">
+                  <span class="row-label">键盘配列</span>
+                  <div class="setting-controls">
+                    <button class="chip-btn mini" data-layout="65">65%</button>
+                    <button class="chip-btn mini active" data-layout="98">98键</button>
+                    <button class="chip-btn mini" data-layout="108">108键</button>
+                    <button class="chip-btn mini" data-layout="macbook">MacBook</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="row-label">摆放朝向</span>
+                  <div class="setting-controls">
+                    <div class="seg-group">
+                      <button class="seg-btn active" data-orient="mephisto">面向桌宠</button>
+                      <button class="seg-btn" data-orient="viewer">面向自己</button>
                     </div>
                   </div>
-                  <span class="pane-tip" id="audio-message" role="status"></span>
                 </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Tab 2: Keyboard Layout -->
-          <div class="deck-pane hidden" data-pane="keyboard">
-            <div class="setting-card">
-              <div class="setting-row">
-                <span class="row-label">键盘配列</span>
-                <div class="setting-controls">
-                  <button class="chip-btn" data-layout="65">65%</button>
-                  <button class="chip-btn active" data-layout="98">98键</button>
-                  <button class="chip-btn" data-layout="108">108键</button>
-                  <button class="chip-btn" data-layout="macbook">MacBook</button>
-                </div>
-              </div>
-              <div class="setting-row">
-                <span class="row-label">摆放朝向</span>
-                <div class="setting-controls">
-                  <div class="seg-group compact">
-                    <button class="seg-btn active" data-orient="mephisto">面向桌宠</button>
-                    <button class="seg-btn" data-orient="viewer">面向自己</button>
-                  </div>
-                </div>
-              </div>
-              <div class="setting-row">
-                <span class="row-label">键鼠话筒配色</span>
-                <div class="setting-controls">
-                  <button class="chip-btn active" data-theme="retro"><span class="swatch swatch-retro"></span>奶白复古橙</button>
-                  <button class="chip-btn" data-kb-mode="follow">随动物</button>
-                  <div class="seg-group compact hidden" id="kb-follow-variants">
-                    <button class="seg-btn active" data-kb-variant="light">形式1</button>
-                    <button class="seg-btn" data-kb-variant="contrast">形式2</button>
+                <div class="setting-row">
+                  <span class="row-label">键鼠话筒</span>
+                  <div class="setting-controls">
+                    <button class="chip-btn mini active" data-theme="retro"><span class="swatch swatch-retro"></span>奶白复古橙</button>
+                    <button class="chip-btn mini" data-kb-mode="follow">随动物</button>
+                    <div class="seg-group hidden" id="kb-follow-variants">
+                      <button class="seg-btn active" data-kb-variant="light">形式1</button>
+                      <button class="seg-btn" data-kb-variant="contrast">形式2</button>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <!-- Tab 3: Beak Peck -->
-          <div class="deck-pane hidden" data-pane="peck">
-            <div class="setting-card">
-              <div class="setting-row">
-                <span class="row-label">啄键模式</span>
-                <div class="setting-controls">
-                  <button class="chip-btn" data-peck="off">关闭</button>
-                  <button class="chip-btn active" data-peck="nearby">就近随机</button>
-                  <button class="chip-btn" data-peck="custom">自定义(≤3)</button>
-                  <button class="chip-btn accent" id="act-test-peck">试啄</button>
+            <!-- Tab 3: Beak Peck -->
+            <div class="deck-pane hidden" data-pane="peck">
+              <div class="setting-card">
+                <div class="setting-row">
+                  <span class="row-label">啄键模式</span>
+                  <div class="setting-controls">
+                    <button class="chip-btn mini" data-peck="off">关闭</button>
+                    <button class="chip-btn mini active" data-peck="nearby">就近随机</button>
+                    <button class="chip-btn mini" data-peck="custom">自定义(≤3)</button>
+                    <button class="chip-btn mini accent" id="act-test-peck">试啄</button>
+                  </div>
                 </div>
-              </div>
-              <div class="setting-row" id="peck-nearby-tip">
-                <span class="row-label">说明</span>
-                <span class="pane-tip">嘴前按键随机用鸟喙啄，远处按键用翅膀敲。</span>
-              </div>
-              <div class="setting-row hidden" id="peck-custom-row">
-                <span class="row-label">专属键 <em class="peck-count" id="peck-custom-count">3/3</em></span>
-                <div class="setting-controls">
-                  <div class="chip-group" id="peck-custom-list"></div>
-                  <button class="chip-btn" id="btn-record-peck">+ 按键盘录入</button>
-                  <button class="chip-btn accent hidden" id="btn-confirm-peck">确定</button>
+                <div class="setting-row" id="peck-nearby-tip">
+                  <span class="row-label">说明</span>
+                  <span class="pane-tip">嘴前按键随机用鸟喙啄，远处按键用翅膀敲。</span>
                 </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Tab 4: Audio Switches -->
-          <div class="deck-pane hidden" data-pane="audio">
-            <div class="setting-card">
-              <div class="setting-row">
-                <span class="row-label">总控</span>
-                <div class="setting-controls">
-                  <button class="chip-btn active" id="btn-audio-master">🔊 全部声音：开启</button>
-                  <span class="pane-tip">歌声与双击嘎叫请在「🐣 宠物设定」上传</span>
-                </div>
-              </div>
-              <div class="setting-row">
-                <span class="row-label">音效分项</span>
-                <div class="setting-controls">
-                  <button class="chip-btn active" data-fixed-audio-btn="keyboard">⌨ 按键音：开</button>
-                  <button class="chip-btn active" data-fixed-audio-btn="mouse">🖱 鼠标音：开</button>
-                  <button class="chip-btn active" data-fixed-audio-btn="pet">💕 摸头音：开</button>
-                  <button class="chip-btn active" data-fixed-audio-btn="state">💫 状态特效：开</button>
-                  <button class="chip-btn active" data-custom-audio-btn="song">♪ 歌声：开</button>
-                  <button class="chip-btn active" data-custom-audio-btn="caw">🐦 双击叫声：开</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Tab 5: Privacy -->
-          <div class="deck-pane hidden" data-pane="privacy">
-            <div class="setting-card">
-              <div class="setting-row">
-                <span class="row-label">隐私保护</span>
-                <div class="setting-controls">
-                  <button class="chip-btn active" id="btn-privacy-toggle">🙈 输入密码时捂眼：开启</button>
-                  <button class="chip-btn active" id="btn-privacy-bubbles">💬 悬浮按键气泡：开启</button>
-                  ${
-                    this.isTauri
-                      ? `<button class="chip-btn accent" id="btn-privacy-compact">🪟 透明悬浮桌宠</button>`
-                      : ''
-                  }
-                </div>
-              </div>
-              <div class="setting-row">
-                <span class="row-label">说明</span>
-                <span class="pane-tip">仅在检测到密码输入时自动捂眼，平时保持正常互动。</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Tab 6: Interact -->
-          <div class="deck-pane hidden" data-pane="interact">
-            <div class="setting-card">
-              <div class="setting-row">
-                <span class="row-label">快捷动作</span>
-                <div class="setting-controls">
-                  <button class="chip-btn" id="act-pet">摸头</button>
-                  <button class="chip-btn" id="act-caw">嘎叫</button>
-                  <button class="chip-btn" id="act-sing">点歌</button>
-                  <button class="chip-btn" id="act-auto">自动</button>
-                  <button class="chip-btn" id="act-space">空格</button>
-                  <button class="chip-btn" id="act-mouse">滑鼠</button>
-                  <div class="stats-inline">
-                    <span>敲击 <strong id="key-count">0</strong></span>
-                    <span><strong id="apm-val">0</strong> APM</span>
+                <div class="setting-row hidden" id="peck-custom-row">
+                  <span class="row-label">专属键 <em class="peck-count" id="peck-custom-count">3/3</em></span>
+                  <div class="setting-controls">
+                    <div class="chip-group" id="peck-custom-list"></div>
+                    <button class="chip-btn mini" id="btn-record-peck">+ 按键盘录入</button>
+                    <button class="chip-btn mini accent hidden" id="btn-confirm-peck">确定</button>
                   </div>
                 </div>
               </div>
-              <div class="setting-row" id="state-3d-row">
-                <span class="row-label">状态预览</span>
-                <div class="chip-group" id="state-3d-group"></div>
+            </div>
+
+            <!-- Tab 4: Audio Switches -->
+            <div class="deck-pane hidden" data-pane="audio">
+              <div class="setting-card">
+                <div class="setting-row">
+                  <span class="row-label">总控</span>
+                  <div class="setting-controls">
+                    <button class="chip-btn mini active" id="btn-audio-master">全部声音：开启</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="row-label">音效分项</span>
+                  <div class="setting-controls">
+                    <button class="chip-btn mini active" data-fixed-audio-btn="keyboard">按键音：开</button>
+                    <button class="chip-btn mini active" data-fixed-audio-btn="mouse">鼠标音：开</button>
+                    <button class="chip-btn mini active" data-fixed-audio-btn="pet">摸头音：开</button>
+                    <button class="chip-btn mini active" data-fixed-audio-btn="state">状态特效：开</button>
+                    <button class="chip-btn mini active" data-custom-audio-btn="song">歌声：开</button>
+                    <button class="chip-btn mini active" data-custom-audio-btn="caw">双击叫声：开</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 5: General & Privacy -->
+            <div class="deck-pane hidden" data-pane="privacy">
+              <div class="setting-card">
+                <div class="setting-row">
+                  <span class="row-label">隐私保护</span>
+                  <div class="setting-controls">
+                    <button class="chip-btn mini active" id="btn-privacy-toggle">输入密码时捂眼：开启</button>
+                    <button class="chip-btn mini active" id="btn-privacy-bubbles">悬浮按键气泡：开启</button>
+                    <div class="seg-group" id="bubble-theme-group">
+                      <button class="seg-btn active" data-bubble-theme="light">浅色</button>
+                      <button class="seg-btn" data-bubble-theme="dark">深色</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="row-label">系统启动</span>
+                  <div class="setting-controls">
+                    <button class="chip-btn mini" id="btn-autostart">开机自启：关闭</button>
+                    <span class="pane-tip" id="autostart-message" role="status"></span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="row-label">拖拽贴边</span>
+                  <span class="pane-tip">左键长按鸦鸦或键鼠拖向桌面边缘即可丝滑贴边；双击或轻拽鸦鸦即可拉出归位。</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 6: Interact -->
+            <div class="deck-pane hidden" data-pane="interact">
+              <div class="setting-card">
+                <div class="setting-row">
+                  <span class="row-label">快捷动作</span>
+                  <div class="setting-controls">
+                    <button class="chip-btn mini" id="act-pet">摸头</button>
+                    <button class="chip-btn mini" id="act-caw">嘎叫</button>
+                    <button class="chip-btn mini" id="act-sing">点歌</button>
+                    <button class="chip-btn mini" id="act-auto">自动</button>
+                    <button class="chip-btn mini" id="act-space">空格</button>
+                    <button class="chip-btn mini" id="act-mouse">滑鼠</button>
+                    <button class="chip-btn mini" id="btn-open-lookbook">定妆照</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="row-label">统计</span>
+                  <div class="setting-controls">
+                    <div class="stats-inline" style="margin-left:0;">
+                      <span>敲击 <strong id="key-count">0</strong></span>
+                      <span><strong id="apm-val">0</strong> APM</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="setting-row" id="state-3d-row">
+                  <span class="row-label">状态预览</span>
+                  <div class="chip-group" id="state-3d-group"></div>
+                </div>
               </div>
             </div>
           </div>
-        </section>
+
+          <footer class="popover-footer">
+            <span class="stage-status-line" id="stage-status-line"></span>
+            <span class="popover-hint">右键旋转 · 滚轮缩放</span>
+          </footer>
+        </aside>
       </div>
     `;
 
+    this.workspaceEl = document.getElementById('pet-workspace')!;
+    this.stageCardEl = document.getElementById('stage-card')!;
+    this.popoverEl = document.getElementById('settings-popover')!;
+    this.gearBtnEl = document.getElementById('btn-settings-gear') as HTMLButtonElement;
     this.speechBubble = document.getElementById('speech-bubble') as HTMLDivElement;
     this.keyBubbleLayer = document.getElementById('key-bubble-layer') as HTMLDivElement;
     this.statusSummaryEl = document.getElementById('stage-status-line')!;
@@ -535,7 +535,19 @@ class MephistoApp {
       onPet: () => { if (!this.privacyMode) this.audio.playEffect('pet'); },
       onDemoKey: () => { if (!this.privacyMode) this.audio.playEffect('keyboard'); },
       onDemoMouseClick: () => { if (!this.privacyMode) this.audio.playEffect('mouse'); },
+      onPeripheralClick: () => this.showGearDwell(4200),
+      onPeripheralDragStart: (clientX, clientY) => { void this.beginCustomWindowDrag('keyboard', clientX, clientY); },
+      onCharacterDragStart: (clientX, clientY) => { void this.beginCustomWindowDrag('pet', clientX, clientY); },
+      onEdgeDoubleClickReturn: () => { void this.returnFromEdgeDock(); },
+      onEdgePullStart: () => { void this.handleEdgePullStart(); },
+      onEdgePullPop: (clientX, clientY) => {
+        if (!this.privacyMode) this.audio.playEffect('grab');
+        this.handleEdgePullPop(clientX, clientY);
+      },
+      onEdgePullCancel: () => { void this.handleEdgePullCancel(); },
+      onEdgePullComplete: (dx, dy) => { void this.handleEdgePullComplete(dx, dy); },
     });
+    this.scene3D.setTransparentMode(true);
     this.scene3D.setKeyboardLayout(this.layoutId);
     this.scene3D.setKeyboardOrientation(this.orientation);
     this.scene3D.setPeckMode(this.peckMode);
@@ -579,19 +591,307 @@ class MephistoApp {
     }
   }
 
+  private updateHoverAnchors(): void {
+    if (this.edgeDock !== 'none') return;
+    const pos = this.scene3D.getSettingsAnchorScreen();
+    this.gearBtnEl.style.left = `${pos.x.toFixed(1)}px`;
+    this.gearBtnEl.style.top = `${pos.y.toFixed(1)}px`;
+  }
+
+  private showGearDwell(durationMs = 4200): void {
+    if (this.edgeDock !== 'none') return;
+    this.gearDwellVisible = true;
+    if (this.gearDwellTimer !== null) window.clearTimeout(this.gearDwellTimer);
+    this.updateHoverAnchors();
+    this.gearBtnEl.classList.add('visible');
+    this.gearDwellTimer = window.setTimeout(() => {
+      this.gearDwellTimer = null;
+      this.gearDwellVisible = false;
+      if (!this.settingsOpen && !this.hoverActionHovered) {
+        this.gearBtnEl.classList.remove('visible');
+      }
+    }, durationMs);
+  }
+
+  private clearGearDwell(): void {
+    if (this.gearDwellTimer !== null) {
+      window.clearTimeout(this.gearDwellTimer);
+      this.gearDwellTimer = null;
+    }
+    this.gearDwellVisible = false;
+  }
+
+  private updateHoverAction(_active: boolean): void {
+    if (this.hoverActionTimer !== null) {
+      window.clearTimeout(this.hoverActionTimer);
+      this.hoverActionTimer = null;
+    }
+    if (this.edgeDock !== 'none') {
+      // Never show hover buttons while edge-docked; double-click or pull out returns cleanly.
+      this.gearBtnEl.classList.remove('visible');
+      return;
+    }
+    // In normal desktop mode, gear appears ONLY on keyboard/mouse click + dwell or while open/hovered itself.
+    if (this.settingsOpen || this.hoverActionHovered || this.gearDwellVisible) {
+      this.updateHoverAnchors();
+      this.gearBtnEl.classList.add('visible');
+      return;
+    }
+    this.hoverActionTimer = window.setTimeout(() => {
+      this.hoverActionTimer = null;
+      if (!this.settingsOpen && !this.hoverActionHovered && !this.gearDwellVisible) {
+        this.gearBtnEl.classList.remove('visible');
+      }
+    }, 220);
+  }
+
+  private async resizeTauriWindowSafely(
+    win: NonNullable<MephistoApp['tauriWin']>,
+    width: number,
+    height: number
+  ): Promise<void> {
+    const { LogicalSize } = await import('@tauri-apps/api/dpi');
+    const [size, scale] = await Promise.all([win.innerSize(), win.scaleFactor()]);
+    if (Math.abs(size.width / scale - width) < 1 && Math.abs(size.height / scale - height) < 1) return;
+    try { await win.setResizable(true); } catch { /* Ignore if capability unavailable. */ }
+    await win.setSize(new LogicalSize(width, height));
+    try { await win.setResizable(false); } catch { /* Ignore if capability unavailable. */ }
+  }
+
+  private async positionStageAt(
+    stageX: number,
+    stageY: number,
+    mon: { left: number; top: number; right: number; bottom: number }
+  ): Promise<void> {
+    if (!this.tauriWin) return;
+    const { LogicalPosition } = await import('@tauri-apps/api/dpi');
+    const boundedStageX = clamp(stageX, mon.left, mon.right - PET_W);
+    const boundedStageY = clampPetWindowY(stageY, mon.top, mon.bottom);
+    const windowY = clamp(boundedStageY, mon.top, mon.bottom - DESKTOP_H);
+    this.settingsStageOffsetY = boundedStageY - windowY;
+    this.stageCardEl.style.marginTop = `${this.settingsStageOffsetY}px`;
+    localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
+    await this.tauriWin.setPosition(new LogicalPosition(
+      Math.round(boundedStageX - POPOVER_W), Math.round(windowY)
+    ));
+  }
+
+  private scheduleDragWindowPosition(x: number, y: number): void {
+    this.pendingDragPos = { x: Math.round(x), y: Math.round(y) };
+    if (this.isApplyingDragPos || !this.isTauri || !this.tauriWin) return;
+    this.isApplyingDragPos = true;
+    const task = (async () => {
+      try {
+        const { LogicalPosition } = await import('@tauri-apps/api/dpi');
+        const win = this.tauriWin;
+        while (win && this.pendingDragPos && this.dragMode !== 'none') {
+          const next = this.pendingDragPos;
+          this.pendingDragPos = null;
+          this.programmaticWindowOp = true;
+          await win.setPosition(new LogicalPosition(next.x, next.y));
+        }
+      } catch {
+        /* Ignore transient move errors during fast drag. */
+      } finally {
+        this.isApplyingDragPos = false;
+        window.setTimeout(() => {
+          if (this.dragMode === 'none' && this.edgeDock === 'none') this.programmaticWindowOp = false;
+        }, 80);
+      }
+    })();
+    this.dragPositionTask = task;
+    void task.finally(() => {
+      if (this.dragPositionTask === task) this.dragPositionTask = null;
+    });
+  }
+
+  private async beginCustomWindowDrag(
+    mode: 'pet' | 'keyboard',
+    clientX: number,
+    clientY: number,
+    forceHeld = false
+  ): Promise<void> {
+    if (!this.isTauri || !this.tauriWin) {
+      if (mode === 'pet') this.scene3D.setExternalDragActive(false);
+      return;
+    }
+    if (forceHeld) this.isLeftMouseHeld = true;
+    if (!this.isLeftMouseHeld) {
+      if (mode === 'pet') this.scene3D.finishExternalCharacterDrag();
+      return;
+    }
+
+    if (this.moveSettleTimer !== null) {
+      window.clearTimeout(this.moveSettleTimer);
+      this.moveSettleTimer = null;
+    }
+
+    const win = this.tauriWin;
+    try {
+      const { availableMonitors } = await import('@tauri-apps/api/window');
+      const [scale, pos, monitors] = await Promise.all([
+        win.scaleFactor(),
+        win.outerPosition(),
+        availableMonitors(),
+      ]);
+      if (!this.isLeftMouseHeld) {
+        if (mode === 'pet') this.scene3D.finishExternalCharacterDrag();
+        return;
+      }
+      this.dragMonitors = monitors.map((m) => {
+        const area = m.workArea ?? { position: m.position, size: m.size };
+        return {
+          left: area.position.x / scale,
+          top: area.position.y / scale,
+          right: (area.position.x + area.size.width) / scale,
+          bottom: (area.position.y + area.size.height) / scale,
+        };
+      });
+      const winX = pos.x / scale;
+      const winY = pos.y / scale;
+      this.dragOffsetX = -clientX;
+      this.dragOffsetY = this.settingsStageOffsetY - clientY;
+      this.dragLastScreenX = winX + clientX;
+      this.dragLastScreenY = winY + clientY;
+      this.dragLastMoveAt = performance.now();
+      this.pendingDragPos = null;
+      this.dragMode = mode;
+    } catch {
+      this.dragMode = 'none';
+      if (mode === 'pet') this.scene3D.finishExternalCharacterDrag();
+    }
+  }
+
+  private async enterMagneticEdgeDock(
+    side: Exclude<EdgeDockSide, 'none'>,
+    targetY: number,
+    mon: { left: number; top: number; right: number; bottom: number }
+  ): Promise<void> {
+    const prevMode = this.dragMode;
+    this.dragMode = 'none';
+    this.pendingDragPos = null;
+    this.edgeDock = side;
+    this.programmaticWindowOp = true;
+    await this.dragPositionTask;
+    if (prevMode === 'pet') this.scene3D.setExternalDragActive(false);
+
+    this.edgePullActive = false;
+    this.settingsOpen = false;
+    this.hoverActionHovered = false;
+    this.clearGearDwell();
+
+    const fullDockX = side === 'left' ? mon.left : mon.right - PET_W;
+    const dockY = clampPetWindowY(targetY, mon.top, mon.bottom);
+
+    this.stageCardEl.style.width = `${PET_W}px`;
+    this.stageCardEl.style.height = `${EDGE_H}px`;
+    this.scene3D.setEdgeDock(side);
+    this.syncUIState();
+
+    if (this.isTauri && this.tauriWin) {
+      try {
+        await this.positionStageAt(fullDockX, dockY, mon);
+      } finally {
+        window.setTimeout(() => { this.programmaticWindowOp = false; }, 140);
+      }
+
+    }
+  }
+
+  private async handleEdgePullStart(): Promise<void> {
+    if (this.edgeDock === 'none') return;
+    this.edgePullActive = true;
+    if (this.isTauri && this.tauriWin) {
+      const win = this.tauriWin;
+      const { availableMonitors } = await import('@tauri-apps/api/window');
+      const [scale, monitors] = await Promise.all([win.scaleFactor(), availableMonitors()]);
+      this.dragMonitors = monitors.map((m) => {
+        const area = m.workArea ?? { position: m.position, size: m.size };
+        return {
+          left: area.position.x / scale,
+          top: area.position.y / scale,
+          right: (area.position.x + area.size.width) / scale,
+          bottom: (area.position.y + area.size.height) / scale,
+        };
+      });
+      await win.setIgnoreCursorEvents(false);
+      this.nativeIgnoreCursor = false;
+    }
+  }
+
+  private handleEdgePullPop(clientX: number, clientY: number): void {
+    if (!this.isTauri || !this.tauriWin || this.edgeDock === 'none') return;
+    // Keep the upright bird under the held pointer instead of waiting for release.
+    this.dragOffsetX = -clientX;
+    this.dragOffsetY = this.settingsStageOffsetY - clientY;
+    this.dragMode = 'edge';
+  }
+
+  private handleEdgePullCancel(): void {
+    if (!this.edgePullActive || this.edgeDock === 'none') return;
+    this.edgePullActive = false;
+  }
+
+  private async handleEdgePullComplete(_dx: number, _dy: number): Promise<void> {
+    this.edgePullActive = false;
+    this.dragMode = 'none';
+    this.pendingDragPos = null;
+    await this.dragPositionTask;
+    if (this.isTauri && this.tauriWin) {
+      const win = this.tauriWin;
+      const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
+      const scale = await win.scaleFactor();
+      const pos = await win.outerPosition();
+      const stageX = pos.x / scale + POPOVER_W;
+      const stageY = pos.y / scale + this.settingsStageOffsetY;
+      const monitors = await availableMonitors();
+      const matched = monitors.find((m) => {
+        const mx = m.position.x / scale;
+        const my = m.position.y / scale;
+        const mw = m.size.width / scale;
+        const mh = m.size.height / scale;
+        return stageX + PET_W * 0.5 >= mx && stageX + PET_W * 0.5 <= mx + mw &&
+               stageY + EDGE_H * 0.5 >= my && stageY + EDGE_H * 0.5 <= my + mh;
+      }) ?? (await currentMonitor()) ?? monitors[0];
+      const area = matched?.workArea ?? (matched ? { position: matched.position, size: matched.size } : null);
+      const monLeft = area ? area.position.x / scale : 0;
+      const monTop = area ? area.position.y / scale : 0;
+      const monRight = area ? (area.position.x + area.size.width) / scale : 1920;
+      const monBottom = area ? (area.position.y + area.size.height) / scale : 1080;
+
+      const targetX = clamp(stageX, monLeft, monRight - PET_W);
+      const targetY = clampPetWindowY(stageY, monTop, monBottom);
+
+      // Keep the window size fixed while the camera glides back to the desktop pose.
+      this.programmaticWindowOp = true;
+      try {
+        this.edgeDock = 'none';
+        this.stageCardEl.style.width = `${PET_W}px`;
+        this.stageCardEl.style.height = `${PET_H}px`;
+        this.scene3D.setEdgeDock('none');
+        this.syncUIState();
+        await this.positionStageAt(targetX, targetY, { left: monLeft, top: monTop, right: monRight, bottom: monBottom });
+      } finally {
+        window.setTimeout(() => { this.programmaticWindowOp = false; }, 160);
+      }
+    } else {
+      await this.applyEdgeDock('none');
+    }
+  }
+
   private syncAudioUI(): void {
     const singing = this.scene3D?.isSinging() ?? false;
     const masterOn = this.audio.isMasterEnabled();
     const masterBtn = document.getElementById('btn-audio-master');
     if (masterBtn) {
       masterBtn.classList.toggle('active', masterOn);
-      masterBtn.textContent = masterOn ? '🔊 全部声音：开启' : '🔇 全部声音：关闭';
+      masterBtn.textContent = masterOn ? '全部声音：开启' : '全部声音：关闭';
     }
     const fixedLabels: Record<FixedAudioGroup, string> = {
-      keyboard: '⌨ 按键音',
-      mouse: '🖱 鼠标音',
-      pet: '💕 摸头音',
-      state: '💫 状态特效',
+      keyboard: '按键音',
+      mouse: '鼠标音',
+      pet: '摸头音',
+      state: '状态特效',
     };
     for (const group of ['keyboard', 'mouse', 'pet', 'state'] as FixedAudioGroup[]) {
       const btn = document.querySelector<HTMLButtonElement>(`[data-fixed-audio-btn="${group}"]`);
@@ -602,7 +902,7 @@ class MephistoApp {
         btn.textContent = `${fixedLabels[group]}：${on ? '开' : '关'}`;
       }
     }
-    const customLabels: Record<AudioChannel, string> = { song: '♪ 歌声', caw: '🐦 双击叫声' };
+    const customLabels: Record<AudioChannel, string> = { song: '歌声', caw: '双击叫声' };
     for (const channel of ['song', 'caw'] as AudioChannel[]) {
       const btn = document.querySelector<HTMLButtonElement>(`[data-custom-audio-btn="${channel}"]`);
       if (btn) {
@@ -673,48 +973,35 @@ class MephistoApp {
 
   private bindControls(): void {
     this.bindAudioControls();
+
+    // Floating gear, edge return & close buttons
+    this.gearBtnEl.addEventListener('pointerenter', () => {
+      this.hoverActionHovered = true;
+      if (this.gearDwellVisible) this.showGearDwell(4200);
+      this.updateHoverAction(true);
+    });
+    this.gearBtnEl.addEventListener('pointerleave', () => {
+      this.hoverActionHovered = false;
+      this.updateHoverAction(false);
+    });
+    this.gearBtnEl.addEventListener('click', () => {
+      void this.setSettingsOpen(!this.settingsOpen);
+    });
+    document.getElementById('btn-close-settings')!.addEventListener('click', () => {
+      void this.setSettingsOpen(false);
+    });
+
+    // Popover header dragging when open in Tauri
+    document.getElementById('popover-header')!.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && !(e.target as Element)?.closest('button')) {
+        void this.beginCustomWindowDrag('keyboard', e.clientX, e.clientY, true);
+      }
+    });
+
     document.getElementById('act-auto')!.addEventListener('click', () => this.scene3D.resumeBehavior());
     document.getElementById('act-sing')!.addEventListener('click', () => this.scene3D.requestSong());
     document.getElementById('btn-open-lookbook')!.addEventListener('click', () => {
       this.openLookbookModal('all');
-    });
-
-    // Rename active preset & save/create presets
-    document.getElementById('custom-preset-name')?.addEventListener('input', (e) => {
-      const val = (e.target as HTMLInputElement).value.trim() || '自定义';
-      const active = this.presets.find(p => p.id === this.activePresetId);
-      if (active) {
-        active.name = val;
-        this.renderPresetList();
-        this.updateStatusSummary();
-        this.savePreferences();
-      }
-    });
-
-    document.getElementById('btn-save-custom')?.addEventListener('click', () => {
-      const nameInput = document.getElementById('custom-preset-name') as HTMLInputElement | null;
-      const name = nameInput?.value.trim() || '自定义';
-      const active = this.presets.find(p => p.id === this.activePresetId);
-      if (active && !active.builtIn) {
-        active.name = name;
-        active.appearance = { ...this.appearance };
-        active.keyboardColorMode = this.keyboardColorMode;
-        active.keyboardVariant = this.keyboardVariant;
-        active.keycapTheme = this.keycapTheme;
-        active.micColorMode = this.micColorMode;
-      } else {
-        this.createNewPreset(name);
-      }
-      this.syncUIState();
-    });
-
-    document.getElementById('btn-new-preset')?.addEventListener('click', () => {
-      const nameInput = document.getElementById('custom-preset-name') as HTMLInputElement | null;
-      const baseName = nameInput?.value.trim();
-      const defaultName = `自定义${this.presets.filter(p => !p.builtIn).length + 1}`;
-      const name = baseName && !this.presets.some(p => p.name === baseName) ? baseName : defaultName;
-      this.createNewPreset(name);
-      this.syncUIState();
     });
 
     document.querySelectorAll<HTMLButtonElement>('[data-mephisto-eye]').forEach((btn) => {
@@ -732,39 +1019,6 @@ class MephistoApp {
       });
     });
 
-    const bindColorInput = (
-      id: string,
-      key: 'featherColor' | 'wingColor' | 'beakColor' | 'scleraColor' | 'pupilColor' | 'tuftColor' | 'tailColor'
-    ) => {
-      document.getElementById(id)?.addEventListener('input', (e) => {
-        const val = (e.target as HTMLInputElement).value;
-        this.appearance = { ...this.appearance, preset: 'custom', [key]: val };
-        if (key === 'featherColor') {
-          this.appearance.wingColor = val;
-          this.appearance.tuftColor = val;
-          this.appearance.tailColor = val;
-        }
-        const active = this.presets.find(p => p.id === this.activePresetId);
-        if (active?.builtIn) this.activePresetId = '';
-        this.applyAppearance();
-        this.syncUIState();
-      });
-    };
-    bindColorInput('color-feather', 'featherColor');
-    bindColorInput('color-wing', 'wingColor');
-    bindColorInput('color-beak', 'beakColor');
-    bindColorInput('color-sclera', 'scleraColor');
-    bindColorInput('color-pupil', 'pupilColor');
-    bindColorInput('color-tuft', 'tuftColor');
-    bindColorInput('color-tail', 'tailColor');
-
-    document.querySelectorAll<HTMLButtonElement>('[data-beak]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.appearance = { ...this.appearance, beakStyle: btn.dataset.beak as BeakStyle };
-        this.applyAppearance();
-        this.syncUIState();
-      });
-    });
     document.querySelectorAll<HTMLButtonElement>('[data-tuft]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.appearance = { ...this.appearance, tuftStyle: btn.dataset.tuft as HeadTuftStyle };
@@ -785,16 +1039,8 @@ class MephistoApp {
       this.scene3D.setPupilRoundness(this.pupilRoundness);
       this.savePreferences();
     });
-    // Canvas light/dark theme
-    document.querySelectorAll<HTMLButtonElement>('[data-canvas]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.canvasTheme = btn.dataset.canvas as CanvasTheme;
-        this.scene3D.setCanvasTheme(this.canvasTheme);
-        this.syncUIState();
-      });
-    });
 
-    // Bottom tabs
+    // Tabs inside popover
     document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activeTab = btn.dataset.tab as ControlTabId;
@@ -820,7 +1066,7 @@ class MephistoApp {
       });
     });
 
-    // Unified keyboard + mouse + mic color mode (retro/ruby vs follow animal)
+    // Unified keyboard + mouse + mic color mode
     document.querySelectorAll<HTMLButtonElement>('[data-kb-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.keyboardColorMode = btn.dataset.kbMode as KeyboardColorMode;
@@ -859,7 +1105,6 @@ class MephistoApp {
       });
     });
 
-    // Record up to 3 custom peck keys in one session
     document.getElementById('btn-record-peck')!.addEventListener('click', (e) => {
       if (this.customPeckKeys.length >= MAX_CUSTOM_PECK_KEYS) return;
       this.isRecordingPeckKey = true;
@@ -871,31 +1116,33 @@ class MephistoApp {
       this.syncUIState();
     });
 
-    // Stage top-right quick pills
+    // Header tools inside popover
     document.getElementById('btn-auto-demo')!.addEventListener('click', () => {
       this.autoDemo = !this.autoDemo;
       this.scene3D.setAutoDemo(this.autoDemo);
       this.syncUIState();
     });
 
-    const toggleKeyBubbles = () => {
+    document.getElementById('btn-privacy-bubbles')!.addEventListener('click', () => {
       this.showKeyBubbles = !this.showKeyBubbles;
       this.scene3D.setShowKeyBubbles(this.showKeyBubbles);
       this.syncUIState();
-    };
-    document.getElementById('btn-privacy-bubbles')!.addEventListener('click', toggleKeyBubbles);
+    });
 
-    document.getElementById('btn-auto-rotate')!.addEventListener('click', () => {
-      this.autoRotate = !this.autoRotate;
-      this.scene3D.setAutoRotate(this.autoRotate);
-      this.syncUIState();
+    document.querySelectorAll<HTMLButtonElement>('[data-bubble-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const theme = btn.dataset.bubbleTheme as BubbleTheme;
+        if (theme === 'light' || theme === 'dark') {
+          this.bubbleTheme = theme;
+          this.syncUIState();
+        }
+      });
     });
 
     document.getElementById('btn-reset-cam')!.addEventListener('click', () => {
       this.scene3D.resetCamera();
     });
 
-    // Sing & chirp buttons inside exclusive audio rows + interact tab
     const triggerCawAction = () => {
       this.scene3D.triggerCaw();
     };
@@ -931,7 +1178,6 @@ class MephistoApp {
       this.scene3D.triggerDemoPeck();
     });
 
-    // Auto-cover eyes ONLY when password input is detected (not permanently covered)
     document.getElementById('btn-privacy-toggle')!.addEventListener('click', () => {
       this.autoPasswordPrivacy = !this.autoPasswordPrivacy;
       if (!this.autoPasswordPrivacy && this.passwordPrivacy) {
@@ -941,44 +1187,226 @@ class MephistoApp {
       }
     });
 
-    // Tauri compact desktop toggle
-    const toggleTauriCompact = async () => {
-      this.tauriCompact = !this.tauriCompact;
-      if (this.isTauri) {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        const { LogicalSize } = await import('@tauri-apps/api/dpi');
-        await getCurrentWindow().setIgnoreCursorEvents(false);
-        this.nativeIgnoreCursor = false;
-        await getCurrentWindow().setSize(this.tauriCompact ? new LogicalSize(440, 420) : new LogicalSize(960, 780));
-      }
+    document.getElementById('btn-autostart')!.addEventListener('click', async () => {
+      if (!this.isTauri || this.autostartBusy) return;
+      this.autostartBusy = true;
       this.syncUIState();
-    };
-    document.getElementById('btn-collapse-tauri')?.addEventListener('click', toggleTauriCompact);
-    document.getElementById('btn-expand-tauri')?.addEventListener('click', toggleTauriCompact);
-    document.getElementById('btn-privacy-compact')?.addEventListener('click', toggleTauriCompact);
+      const message = document.getElementById('autostart-message')!;
+      message.textContent = '';
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        this.autostartEnabled = await invoke<boolean>('set_autostart_enabled', { enabled: !this.autostartEnabled });
+      } catch {
+        message.textContent = '设置失败，请重试';
+      } finally {
+        this.autostartBusy = false;
+        this.syncUIState();
+      }
+    });
+  }
+
+  private setSettingsOpen(open: boolean): Promise<void> {
+    const task = this.settingsSwitchTask.catch(() => {}).then(() => this.applySettingsOpen(open));
+    this.settingsSwitchTask = task;
+    return task;
+  }
+
+  private async applySettingsOpen(open: boolean): Promise<void> {
+    if (this.edgeDock !== 'none' && open) {
+      await this.returnFromEdgeDock();
+    }
+    if (this.settingsOpen === open) return;
+
+    if (open && this.isTauri && this.tauriWin) {
+      const win = this.tauriWin;
+      const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
+      const scale = await win.scaleFactor();
+      const pos = await win.outerPosition();
+      const monitors = await availableMonitors();
+      const mon = (await currentMonitor()) ?? monitors[0];
+      const work = mon?.workArea ?? (mon ? { position: mon.position, size: mon.size } : null);
+      const monLeft = work ? work.position.x / scale : 0;
+      const monRight = work ? (work.position.x + work.size.width) / scale : 1920;
+      const stageX = pos.x / scale + POPOVER_W;
+      const roomRight = monRight - (stageX + PET_W + POPOVER_W);
+      const roomLeft = stageX - POPOVER_W - monLeft;
+      this.popoverSide = roomRight >= 0 || roomRight >= roomLeft ? 'right' : 'left';
+      await win.setIgnoreCursorEvents(false);
+      this.nativeIgnoreCursor = false;
+    }
+
+    this.settingsOpen = open;
+    this.syncUIState();
+  }
+
+  private async returnFromEdgeDock(): Promise<void> {
+    if (this.edgeDock === 'none') return;
+    if (this.isTauri && this.tauriWin) {
+      const win = this.tauriWin;
+      const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
+      const scale = await win.scaleFactor();
+      const pos = await win.outerPosition();
+      const stageY = pos.y / scale + this.settingsStageOffsetY;
+      const monitors = await availableMonitors();
+      const stageX = pos.x / scale + POPOVER_W;
+      const matched = monitors.find((m) => {
+        const mx = m.position.x / scale;
+        const my = m.position.y / scale;
+        const mw = m.size.width / scale;
+        const mh = m.size.height / scale;
+        return stageX + PET_W * 0.5 >= mx && stageX + PET_W * 0.5 <= mx + mw &&
+               stageY + EDGE_H * 0.5 >= my && stageY + EDGE_H * 0.5 <= my + mh;
+      }) ?? (await currentMonitor()) ?? monitors[0];
+      const area = matched?.workArea ?? (matched ? { position: matched.position, size: matched.size } : null);
+      const monLeft = area ? area.position.x / scale : 0;
+      const monTop = area ? area.position.y / scale : 0;
+      const monRight = area ? (area.position.x + area.size.width) / scale : 1920;
+      const monBottom = area ? (area.position.y + area.size.height) / scale : 1080;
+      const nextX = this.edgeDock === 'left'
+        ? monLeft + 48
+        : monRight - PET_W - 48;
+      const nextY = clampPetWindowY(stageY, monTop, monBottom);
+      await this.applyEdgeDock('none', nextX, nextY);
+    } else {
+      await this.applyEdgeDock('none');
+    }
+    this.clearGearDwell();
+  }
+
+  private async applyEdgeDock(dock: EdgeDockSide, targetX?: number, targetY?: number): Promise<void> {
+    this.edgeDock = dock;
+    this.edgePullActive = false;
+    if (dock !== 'none') {
+      this.settingsOpen = false;
+      this.hoverActionHovered = false;
+      this.clearGearDwell();
+    }
+
+    const petW = PET_W;
+    const petH = dock === 'none' ? PET_H : EDGE_H;
+    this.stageCardEl.style.width = `${petW}px`;
+    this.stageCardEl.style.height = `${petH}px`;
+
+    if (this.isTauri && this.tauriWin) {
+      const win = this.tauriWin;
+
+      this.programmaticWindowOp = true;
+      try {
+        this.scene3D.setEdgeDock(dock);
+        this.syncUIState();
+        if (targetX !== undefined && targetY !== undefined) {
+          const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
+          const scale = await win.scaleFactor();
+          const monitors = await availableMonitors();
+          const matched = monitors.find((m) => {
+            const p = m.position;
+            const s = m.size;
+            const cx = (targetX + PET_W / 2) * scale;
+            const cy = (targetY + petH / 2) * scale;
+            return cx >= p.x && cx <= p.x + s.width && cy >= p.y && cy <= p.y + s.height;
+          }) ?? (await currentMonitor()) ?? monitors[0];
+          if (matched) {
+            const a = matched.workArea ?? { position: matched.position, size: matched.size };
+            await this.positionStageAt(targetX, targetY, {
+              left: a.position.x / scale, top: a.position.y / scale,
+              right: (a.position.x + a.size.width) / scale,
+              bottom: (a.position.y + a.size.height) / scale,
+            });
+          }
+        }
+        this.scene3D.resizeNow();
+      } finally {
+        window.setTimeout(() => { this.programmaticWindowOp = false; }, 160);
+      }
+    } else {
+      this.scene3D.setEdgeDock(dock);
+      this.syncUIState();
+    }
+    window.setTimeout(() => this.updateHoverAnchors(), 50);
+  }
+
+  private async settleWindowPositionAfterDrag(): Promise<void> {
+    if (!this.isTauri || !this.tauriWin || this.programmaticWindowOp || this.isLeftMouseHeld || this.dragMode !== 'none') return;
+    try {
+      const win = this.tauriWin;
+      const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
+      const scale = await win.scaleFactor();
+      const pos = await win.outerPosition();
+      const winX = pos.x / scale;
+      const winY = pos.y / scale;
+
+      const petW = PET_W;
+      const petH = this.edgeDock === 'none' ? PET_H : EDGE_H;
+      const petLeft = winX + POPOVER_W;
+      const petRight = petLeft + petW;
+      const petCenterX = petLeft + petW * 0.5;
+      const stageY = winY + this.settingsStageOffsetY;
+      const petCenterY = stageY + petH * 0.5;
+
+      const monitors = await availableMonitors();
+      const matched = monitors.find((m) => {
+        const mx = m.position.x / scale;
+        const my = m.position.y / scale;
+        const mw = m.size.width / scale;
+        const mh = m.size.height / scale;
+        return petCenterX >= mx && petCenterX <= mx + mw && petCenterY >= my && petCenterY <= my + mh;
+      }) ?? (await currentMonitor()) ?? monitors[0];
+      if (!matched) return;
+
+      const area = matched.workArea ?? { position: matched.position, size: matched.size };
+      const monLeft = area.position.x / scale;
+      const monTop = area.position.y / scale;
+      const monRight = (area.position.x + area.size.width) / scale;
+      const monBottom = (area.position.y + area.size.height) / scale;
+
+      const boundedY = clampPetWindowY(stageY, monTop, monBottom);
+      const boundedWindowY = clamp(boundedY, monTop, monBottom - DESKTOP_H);
+      if (Math.abs(boundedWindowY - winY) > 1 || Math.abs(boundedY - stageY) > 1) {
+        this.programmaticWindowOp = true;
+        try {
+          await this.positionStageAt(petLeft, boundedY, { left: monLeft, top: monTop, right: monRight, bottom: monBottom });
+        } finally {
+          window.setTimeout(() => { this.programmaticWindowOp = false; }, 140);
+        }
+        return;
+      }
+
+      if (this.edgeDock === 'none') {
+        if (this.settingsOpen) return;
+        if (petLeft + 95 <= monLeft + 24 || this.lastScreenMouseNx <= -0.96) {
+          const snapY = clampPetWindowY(stageY, monTop, monBottom);
+          await this.applyEdgeDock('left', monLeft, snapY);
+        } else if (petRight - 95 >= monRight - 24 || this.lastScreenMouseNx >= 0.96) {
+          const snapY = clampPetWindowY(stageY, monTop, monBottom);
+          await this.applyEdgeDock('right', monRight - PET_W, snapY);
+        }
+      } else if (this.edgeDock === 'left') {
+        if (petLeft > monLeft + 46) {
+          const nextPetX = clamp(petLeft, monLeft + 44, monRight - PET_W - 24);
+          const nextY = clampPetWindowY(stageY, monTop, monBottom);
+          await this.applyEdgeDock('none', nextPetX, nextY);
+        } else if (Math.abs(petLeft - monLeft) > 2 && !this.edgePullActive) {
+          const snapY = clampPetWindowY(stageY, monTop, monBottom);
+          await this.applyEdgeDock('left', monLeft, snapY);
+        }
+      } else if (this.edgeDock === 'right') {
+        if (petRight < monRight - 46) {
+          const nextPetX = clamp(petRight - PET_W, monLeft + 24, monRight - PET_W - 44);
+          const nextY = clampPetWindowY(stageY, monTop, monBottom);
+          await this.applyEdgeDock('none', nextPetX, nextY);
+        } else if (!this.edgePullActive) {
+          const expectedX = monRight - PET_W;
+          if (Math.abs(petLeft - expectedX) > 2) {
+            const snapY = clampPetWindowY(stageY, monTop, monBottom);
+            await this.applyEdgeDock('right', expectedX, snapY);
+          }
+        }
+      }
+    } catch { /* Ignore transient window state query errors. */ }
   }
 
   private isMephisto(): boolean {
     return this.appearance.preset === 'mephisto-dark' || this.appearance.preset === 'mephisto-white';
-  }
-
-  private createNewPreset(name: string): void {
-    const id = `custom-${Date.now()}`;
-    const item: PetPresetItem = {
-      id,
-      name,
-      builtIn: false,
-      appearance: { ...this.appearance, preset: 'custom' },
-      keyboardColorMode: this.keyboardColorMode,
-      keyboardVariant: this.keyboardVariant,
-      keycapTheme: this.keycapTheme,
-      micColorMode: this.micColorMode,
-    };
-    this.presets = [...this.presets, item];
-    this.activePresetId = id;
-    this.appearance = { ...item.appearance };
-    this.audio.setProfile(id);
-    this.applyAppearance();
   }
 
   private applyPresetItem(item: PetPresetItem): void {
@@ -1009,25 +1437,6 @@ class MephistoApp {
       const label = document.createElement('span');
       label.textContent = item.name;
       pill.appendChild(label);
-
-      if (!item.builtIn) {
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'preset-del';
-        del.textContent = '×';
-        del.title = '删除预设';
-        del.addEventListener('pointerdown', (e) => e.stopPropagation());
-        del.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.presets = this.presets.filter(p => p.id !== item.id);
-          if (this.activePresetId === item.id) {
-            this.applyPresetItem(this.presets[0]);
-          } else {
-            this.syncUIState();
-          }
-        });
-        pill.appendChild(del);
-      }
 
       let pressTimer: number | null = null;
       let dragging = false;
@@ -1145,17 +1554,23 @@ class MephistoApp {
 
   private syncUIState(): void {
     this.savePreferences();
-    const shell = document.getElementById('studio-shell')!;
-    shell.classList.toggle('canvas-light', this.canvasTheme === 'light');
-    shell.classList.toggle('canvas-dark', this.canvasTheme === 'dark');
-    document.body.classList.toggle('tauri-compact', this.isTauri && this.tauriCompact);
-    document.documentElement.classList.toggle('tauri-compact', this.isTauri && this.tauriCompact);
 
-    this.scene3D.setTransparentMode(this.isTauri && this.tauriCompact);
+    const petW = PET_W;
+    const petH = this.edgeDock === 'none' ? PET_H : EDGE_H;
+    this.stageCardEl.style.width = `${petW}px`;
+    this.stageCardEl.style.height = `${petH}px`;
+    this.stageCardEl.style.marginTop = this.isTauri ? `${this.settingsStageOffsetY}px` : '0px';
 
-    document.querySelectorAll<HTMLButtonElement>('[data-canvas]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.canvas === this.canvasTheme);
-    });
+    const docked = this.edgeDock !== 'none';
+    this.workspaceEl.classList.toggle('edge-docked', docked);
+    this.workspaceEl.classList.toggle('popover-left', this.popoverSide === 'left');
+    this.workspaceEl.classList.toggle('popover-right', this.popoverSide !== 'left');
+    this.popoverEl.classList.toggle('collapsed', docked || !this.settingsOpen);
+    this.gearBtnEl.classList.toggle('hidden', docked);
+    this.gearBtnEl.classList.toggle('active', !docked && this.settingsOpen);
+    this.gearBtnEl.classList.toggle('visible', !docked && (this.settingsOpen || this.hoverActionHovered || this.gearDwellVisible));
+    this.updateHoverAnchors();
+
     document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === this.activeTab);
     });
@@ -1170,29 +1585,13 @@ class MephistoApp {
     });
 
     this.renderPresetList();
-    const activePreset = this.presets.find(p => p.id === this.activePresetId);
-    const customNameInput = document.getElementById('custom-preset-name') as HTMLInputElement | null;
-    if (customNameInput && document.activeElement !== customNameInput) {
-      customNameInput.value = activePreset?.name ?? '';
-    }
-    document.querySelectorAll<HTMLButtonElement>('[data-beak]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.beak === this.appearance.beakStyle);
-    });
     document.querySelectorAll<HTMLButtonElement>('[data-tuft]').forEach((b) => {
       b.classList.toggle('active', b.dataset.tuft === this.appearance.tuftStyle);
     });
     document.querySelectorAll<HTMLButtonElement>('[data-tail]').forEach((b) => {
       b.classList.toggle('active', b.dataset.tail === this.appearance.tailStyle);
     });
-    (document.getElementById('color-feather') as HTMLInputElement).value = this.appearance.featherColor;
-    (document.getElementById('color-wing') as HTMLInputElement).value = this.appearance.wingColor;
-    (document.getElementById('color-beak') as HTMLInputElement).value = this.appearance.beakColor;
-    (document.getElementById('color-sclera') as HTMLInputElement).value = this.appearance.scleraColor;
-    (document.getElementById('color-pupil') as HTMLInputElement).value = this.appearance.pupilColor;
-    (document.getElementById('color-tuft') as HTMLInputElement).value = this.appearance.tuftColor;
-    (document.getElementById('color-tail') as HTMLInputElement).value = this.appearance.tailColor;
 
-    // Mephisto eye quick presets: dark-mephisto shows (红眼黑瞳, 白眼深红瞳); white-mephisto shows (白眼红瞳, 白眼深红瞳)
     const mephEyeBox = document.getElementById('mephisto-eye-presets')!;
     const isMephisto = this.isMephisto();
     mephEyeBox.classList.toggle('hidden', !isMephisto);
@@ -1230,15 +1629,23 @@ class MephistoApp {
       b.classList.toggle('active', this.previewLocked && b.dataset.state3d === this.previewBehavior);
     });
     document.getElementById('btn-auto-demo')!.classList.toggle('active', this.autoDemo);
-    document.getElementById('btn-auto-rotate')!.classList.toggle('active', this.autoRotate);
-
+    const autostartBtn = document.getElementById('btn-autostart') as HTMLButtonElement;
+    autostartBtn.disabled = !this.isTauri || this.autostartBusy;
+    autostartBtn.classList.toggle('active', this.autostartEnabled);
+    autostartBtn.textContent = this.isTauri
+      ? `开机自启：${this.autostartEnabled ? '开启' : '关闭'}`
+      : '开机自启仅桌面版可用';
     const privBtn = document.getElementById('btn-privacy-toggle')!;
     privBtn.classList.toggle('active', this.autoPasswordPrivacy);
-    privBtn.textContent = `🙈 输入密码时捂眼：${this.autoPasswordPrivacy ? '开启' : '关闭'}`;
+    privBtn.textContent = `输入密码时捂眼：${this.autoPasswordPrivacy ? '开启' : '关闭'}`;
 
     const privBubBtn = document.getElementById('btn-privacy-bubbles')!;
     privBubBtn.classList.toggle('active', this.showKeyBubbles);
-    privBubBtn.textContent = `💬 悬浮按键气泡：${this.showKeyBubbles ? '开启' : '关闭'}`;
+    privBubBtn.textContent = `悬浮按键气泡：${this.showKeyBubbles ? '开启' : '关闭'}`;
+
+    document.querySelectorAll<HTMLButtonElement>('[data-bubble-theme]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.bubbleTheme === this.bubbleTheme);
+    });
 
     this.updateStatusSummary();
   }
@@ -1257,36 +1664,34 @@ class MephistoApp {
     try {
       const data = JSON.parse(localStorage.getItem('mephisto.preferences.v2') ?? '{}');
       if (Array.isArray(data.presets) && data.presets.length > 0) {
-        this.presets = (data.presets as PetPresetItem[]).map((p) => {
-          if (p.id === 'mephisto-dark' || p.id === 'mephisto-white') {
-            return {
-              ...p,
-              appearance: {
-                ...p.appearance,
-                scleraColor: '#f5f6fa',
-                pupilColor: '#7f1328',
-              },
-            };
-          }
-          return p;
-        });
+        const filtered = (data.presets as PetPresetItem[])
+          .filter((p) => p.id === 'mephisto-dark' || p.id === 'mephisto-white')
+          .map((p) => ({
+            ...p,
+            name: p.id === 'mephisto-dark' ? '黑鸦' : '白鸦',
+            builtIn: true,
+            appearance: {
+              ...p.appearance,
+              scleraColor: '#f5f6fa',
+              pupilColor: '#7f1328',
+            },
+          }));
+        if (filtered.length === 2) this.presets = filtered;
       }
-      if (typeof data.activePresetId === 'string') {
+      if (data.activePresetId === 'mephisto-dark' || data.activePresetId === 'mephisto-white') {
         this.activePresetId = data.activePresetId;
+      } else {
+        this.activePresetId = this.presets[0].id;
       }
+      const chosenPreset = this.presets.find((p) => p.id === this.activePresetId) ?? this.presets[0];
+      this.appearance = { ...chosenPreset.appearance };
       if (data.appearance && typeof data.appearance === 'object') {
         const a = data.appearance;
-        if (['chick', 'mephisto-dark', 'mephisto-white', 'custom'].includes(a.preset)) this.appearance.preset = a.preset;
-        if (typeof a.featherColor === 'string') this.appearance.featherColor = a.featherColor;
-        if (typeof a.wingColor === 'string') this.appearance.wingColor = a.wingColor;
-        if (typeof a.beakColor === 'string') this.appearance.beakColor = a.beakColor;
-        if (['rounded', 'sharp', 'chubby'].includes(a.beakStyle)) this.appearance.beakStyle = a.beakStyle;
+        if (['mephisto-dark', 'mephisto-white'].includes(a.preset)) this.appearance.preset = a.preset;
         if (typeof a.scleraColor === 'string') this.appearance.scleraColor = a.scleraColor;
         if (typeof a.pupilColor === 'string') this.appearance.pupilColor = a.pupilColor;
-        if (['trio', 'split', 'single', 'none'].includes(a.tuftStyle)) this.appearance.tuftStyle = a.tuftStyle;
-        if (typeof a.tuftColor === 'string') this.appearance.tuftColor = a.tuftColor;
-        if (['fan3', 'split2', 'plume', 'none'].includes(a.tailStyle)) this.appearance.tailStyle = a.tailStyle;
-        if (typeof a.tailColor === 'string') this.appearance.tailColor = a.tailColor;
+        if (['trio', 'none'].includes(a.tuftStyle)) this.appearance.tuftStyle = a.tuftStyle;
+        if (['fan3', 'none'].includes(a.tailStyle)) this.appearance.tailStyle = a.tailStyle;
       }
       if (typeof data.pupilRoundness === 'number' && Number.isFinite(data.pupilRoundness)) {
         this.pupilRoundness = Math.max(0, Math.min(1, data.pupilRoundness));
@@ -1300,6 +1705,7 @@ class MephistoApp {
       if (['animal', 'keyboard'].includes(data.micColorMode)) this.micColorMode = data.micColorMode;
       if (['off', 'nearby', 'custom'].includes(data.peckMode)) this.peckMode = data.peckMode;
       if (typeof data.showKeyBubbles === 'boolean') this.showKeyBubbles = data.showKeyBubbles;
+      if (data.bubbleTheme === 'light' || data.bubbleTheme === 'dark') this.bubbleTheme = data.bubbleTheme;
       if (typeof data.autoPasswordPrivacy === 'boolean') this.autoPasswordPrivacy = data.autoPasswordPrivacy;
       if (Array.isArray(data.customPeckKeys)) this.customPeckKeys = [...new Set<string>(
         data.customPeckKeys.filter((key: unknown) => typeof key === 'string' && key.length < 40)
@@ -1317,6 +1723,7 @@ class MephistoApp {
         micColorMode: this.micColorMode,
         presets: this.presets, activePresetId: this.activePresetId,
         peckMode: this.peckMode, showKeyBubbles: this.showKeyBubbles,
+        bubbleTheme: this.bubbleTheme,
         autoPasswordPrivacy: this.autoPasswordPrivacy, customPeckKeys: this.customPeckKeys,
       }));
     } catch { /* A full storage quota must not interrupt pet interaction. */ }
@@ -1340,7 +1747,7 @@ class MephistoApp {
       <div class="lookbook-panel">
         <div class="lookbook-header">
           <div>
-            <strong>梅菲斯特 3D 行为状态定妆照预览</strong>
+            <strong>鸦鸦 3D 行为状态定妆照预览</strong>
             <span>点击任意卡片可在 3D 舞台中实时 360° 查看该状态</span>
           </div>
           <button class="lookbook-close" id="btn-close-lookbook">✕ 关闭返回 3D</button>
@@ -1417,12 +1824,18 @@ class MephistoApp {
     }
   }
 
-  private dispatchKey(payload: KeyEventPayload): void {
+  private dispatchKey(payload: KeyEventPayload, source: 'local' | 'global' = 'global'): void {
+    const signature = `${normalizeKeyCode3D(payload.key)}:${payload.pressed}`;
+    const now = performance.now();
+    const previous = this.lastKeyDispatch.get(signature);
+    if (previous && previous.source !== source && now - previous.at < 80) return;
+    this.lastKeyDispatch.set(signature, { source, at: now });
     this.scene3D.handleKey(payload.key, payload.pressed);
     if (payload.pressed && !this.privacyMode && this.scene3D.canMirrorInput()) this.audio.playEffect('keyboard');
   }
 
   private dispatchMouseMove(payload: MouseEventPayload): void {
+    this.lastScreenMouseNx = payload.nx;
     this.scene3D.handleMouseMove(payload.nx, payload.ny);
   }
 
@@ -1437,7 +1850,6 @@ class MephistoApp {
 
   private bindLocalEvents(): void {
     window.addEventListener('keydown', (e) => {
-      // Capture custom beak-peck key binding when recording mode is active
       if (this.isRecordingPeckKey) {
         e.preventDefault();
         e.stopPropagation();
@@ -1457,11 +1869,11 @@ class MephistoApp {
         return;
       }
 
-      if (!this.nativeInputReady) this.dispatchKey({ key: e.code, zone: 'left', pressed: true });
+      this.dispatchKey({ key: e.code, zone: 'left', pressed: true }, 'local');
     });
 
     window.addEventListener('keyup', (e) => {
-      if (!this.nativeInputReady) this.dispatchKey({ key: e.code, zone: 'left', pressed: false });
+      this.dispatchKey({ key: e.code, zone: 'left', pressed: false }, 'local');
     });
 
     window.addEventListener('mousemove', (e) => {
@@ -1469,6 +1881,13 @@ class MephistoApp {
       const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
       const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
       this.dispatchMouseMove({ nx, ny });
+      const onActionBtn = Boolean((e.target as Element)?.closest('#btn-settings-gear'));
+      const hit = this.scene3D.hitsDesktopContent(e.clientX, e.clientY);
+      this.updateHoverAction(hit || onActionBtn);
+    });
+
+    this.stageCardEl.addEventListener('mouseleave', () => {
+      if (!this.nativeInputReady) this.updateHoverAction(false);
     });
 
     window.addEventListener('mousedown', (e) => {
@@ -1487,7 +1906,7 @@ class MephistoApp {
       'wheel',
       (e) => {
         if (this.nativeInputReady) return;
-        if ((e.target as Element)?.closest('#stage-3d')) return; // let OrbitControls zoom inside canvas
+        if ((e.target as Element)?.closest('#stage-3d')) return;
         this.dispatchMouseWheel({ deltaY: e.deltaY });
       },
       { passive: true }
@@ -1511,38 +1930,109 @@ class MephistoApp {
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       const { invoke } = await import('@tauri-apps/api/core');
       const win = getCurrentWindow();
+      this.tauriWin = win;
 
-      const topBar = document.getElementById('top-bar')!;
-      topBar.addEventListener('mousedown', (e) => {
-        if (e.button === 0 && !(e.target as Element)?.closest('button')) {
-          void getCurrentWindow().startDragging();
+      // Alt+drag fallback anywhere on stage
+      this.stageCardEl.addEventListener('mousedown', (e) => {
+        if (e.button === 0 && e.altKey) {
+          void this.beginCustomWindowDrag('keyboard', e.clientX, e.clientY, true);
         }
       });
 
-      // In compact transparent desktop mode, right-drag or Alt+drag moves the floating pet window.
-      const stageCard = document.getElementById('stage-card')!;
-      stageCard.addEventListener('mousedown', (e) => {
-        if (this.tauriCompact && (e.button === 2 || (e.button === 0 && e.altKey))) {
-          void getCurrentWindow().startDragging();
-        }
+      await win.onMoved(() => {
+        if (this.programmaticWindowOp || this.dragMode !== 'none') return;
+        if (this.moveSettleTimer !== null) window.clearTimeout(this.moveSettleTimer);
+        this.moveSettleTimer = window.setTimeout(() => {
+          this.moveSettleTimer = null;
+          void this.settleWindowPositionAfterDrag();
+        }, 160);
       });
 
-      await listen<KeyEventPayload>('global-key', (ev) => this.dispatchKey(ev.payload));
+      await listen<KeyEventPayload>('global-key', (ev) => {
+        if (!this.isRecordingPeckKey) this.dispatchKey(ev.payload);
+      });
       await listen<MouseEventPayload & { clientX: number; clientY: number }>('global-mouse', (ev) => {
         this.dispatchMouseMove(ev.payload);
-        const { clientX, clientY } = ev.payload;
+        const { clientX, clientY, screenX, screenY } = ev.payload;
+
+        if (this.dragMode !== 'none' && this.isLeftMouseHeld && typeof screenX === 'number' && typeof screenY === 'number') {
+          const nextWinX = Math.round(screenX + this.dragOffsetX);
+          const nextStageY = Math.round(screenY + this.dragOffsetY);
+          const mon = this.dragMonitors.find((m) =>
+            screenX >= m.left && screenX <= m.right && screenY >= m.top && screenY <= m.bottom
+          ) ?? this.dragMonitors[0];
+
+          if (mon && !this.settingsOpen && this.edgeDock === 'none') {
+            const hasLeftNeighbor = this.dragMonitors.some((m) =>
+              Math.abs(m.right - mon.left) < 40 && screenY >= m.top && screenY <= m.bottom
+            );
+            const hasRightNeighbor = this.dragMonitors.some((m) =>
+              Math.abs(m.left - mon.right) < 40 && screenY >= m.top && screenY <= m.bottom
+            );
+            // The stage begins 400px inside the permanently sized transparent window.
+            if (!hasLeftNeighbor && (nextWinX + POPOVER_W + 105 <= mon.left + 22 || screenX <= mon.left + 16)) {
+              void this.enterMagneticEdgeDock('left', nextStageY, mon);
+              return;
+            }
+            if (!hasRightNeighbor && (nextWinX + POPOVER_W + 255 >= mon.right - 22 || screenX >= mon.right - 16)) {
+              void this.enterMagneticEdgeDock('right', nextStageY, mon);
+              return;
+            }
+          }
+
+          if (this.dragMode === 'pet') {
+            const now = performance.now();
+            const dt = Math.max(0.008, (now - this.dragLastMoveAt) / 1000);
+            const dx = screenX - this.dragLastScreenX;
+            const dy = screenY - this.dragLastScreenY;
+            this.dragLastScreenX = screenX;
+            this.dragLastScreenY = screenY;
+            this.dragLastMoveAt = now;
+            this.scene3D.applyExternalCharacterDrag(dx, dy, dt);
+          }
+
+          const stageY = mon ? clampPetWindowY(nextStageY, mon.top, mon.bottom) : nextStageY;
+          const windowY = mon ? clamp(stageY, mon.top, mon.bottom - DESKTOP_H) : stageY - this.settingsStageOffsetY;
+          this.settingsStageOffsetY = stageY - windowY;
+          this.stageCardEl.style.marginTop = `${this.settingsStageOffsetY}px`;
+          this.scheduleDragWindowPosition(
+            mon ? clamp(nextWinX, mon.left - POPOVER_W, mon.right - PET_W - POPOVER_W) : nextWinX,
+            windowY
+          );
+          if (this.nativeIgnoreCursor) {
+            this.nativeIgnoreCursor = false;
+            void win.setIgnoreCursorEvents(false).catch(() => {});
+          }
+          return;
+        }
+
+        this.scene3D.setExternalEdgeHover(clientX, clientY);
         const element = document.elementFromPoint(clientX, clientY);
-        const ui = element?.closest('button,input,label,#lookbook-overlay');
+        const ui = element?.closest('button,input,label,#settings-popover,#lookbook-overlay,#btn-settings-gear');
         const hit = this.scene3D.hitsDesktopContent(clientX, clientY);
-        const ignore = this.tauriCompact && !ui && !hit;
+
+        const ignore = !ui && !hit && !this.edgePullActive;
         if (ignore !== this.nativeIgnoreCursor) {
           this.nativeIgnoreCursor = ignore;
           void win.setIgnoreCursorEvents(ignore).catch(() => { this.nativeIgnoreCursor = !ignore; });
         }
       });
-      await listen<MouseClickPayload>('global-mouse-click', (ev) =>
-        this.dispatchMouseClick(ev.payload)
-      );
+      await listen<MouseClickPayload>('global-mouse-click', (ev) => {
+        if (ev.payload.button === 'left') {
+          this.isLeftMouseHeld = ev.payload.pressed;
+          if (!ev.payload.pressed && this.dragMode !== 'none') {
+            const prevMode = this.dragMode;
+            this.dragMode = 'none';
+            this.pendingDragPos = null;
+            localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
+            if (prevMode === 'pet') {
+              this.scene3D.finishExternalCharacterDrag();
+            }
+            if (prevMode !== 'edge') window.setTimeout(() => void this.settleWindowPositionAfterDrag(), 40);
+          }
+        }
+        this.dispatchMouseClick(ev.payload);
+      });
       await listen<MouseWheelPayload>('global-mouse-wheel', (ev) =>
         this.dispatchMouseWheel(ev.payload)
       );
@@ -1553,25 +2043,71 @@ class MephistoApp {
       await listen<boolean>('input-status', ev => { this.nativeInputReady = ev.payload; });
       await listen<string>('desktop-action', async ev => {
         if (ev.payload === 'settings') {
-          this.tauriCompact = false;
+          await this.setSettingsOpen(true);
+        } else if (ev.payload === 'reset') {
+          await this.applyEdgeDock('none');
           await win.setIgnoreCursorEvents(false);
-          await win.setSize(new (await import('@tauri-apps/api/dpi')).LogicalSize(960, 780));
-          this.syncUIState();
+          this.nativeIgnoreCursor = false;
         } else if (ev.payload === 'privacy') {
           this.autoPasswordPrivacy = !this.autoPasswordPrivacy;
           if (!this.autoPasswordPrivacy && this.passwordPrivacy) this.setPrivacyMode(false, true);
           else this.syncUIState();
+        } else if (ev.payload === 'auto') {
+          this.scene3D.resumeBehavior();
         }
-        else if (ev.payload === 'auto') this.scene3D.resumeBehavior();
       });
       await listen<boolean>('desktop-visibility', ev => {
         if (ev.payload) this.nativeIgnoreCursor = false;
         this.scene3D.setPaused(!ev.payload);
       });
+
       this.nativeInputReady = await invoke<boolean>('desktop_ready');
-      if (this.tauriCompact) {
-        await win.setSize(new (await import('@tauri-apps/api/dpi')).LogicalSize(440, 420));
+      this.autostartEnabled = await invoke<boolean>('autostart_enabled').catch(() => false);
+      this.syncUIState();
+      this.programmaticWindowOp = true;
+      try {
+        try { await win.setMaximizable(false); } catch { /* Ignore */ }
+        const { LogicalPosition } = await import('@tauri-apps/api/dpi');
+        const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
+        const scale = await win.scaleFactor();
+        const pos = await win.outerPosition();
+        const alreadyFixed = localStorage.getItem('mephisto-fixed-workspace') === '1';
+        const savedOffsetY = alreadyFixed ? Number(localStorage.getItem('mephisto-stage-offset-y') ?? 0) || 0 : 0;
+        const requestedStageX = pos.x / scale + (alreadyFixed ? POPOVER_W : 0);
+        const requestedStageY = pos.y / scale + savedOffsetY;
+        const monitors = await availableMonitors();
+        const matched = monitors.find((m) => {
+          const x = (requestedStageX + PET_W / 2) * scale;
+          const y = (requestedStageY + PET_H / 2) * scale;
+          return x >= m.position.x && x <= m.position.x + m.size.width &&
+            y >= m.position.y && y <= m.position.y + m.size.height;
+        }) ?? (await currentMonitor()) ?? monitors[0];
+        const area = matched?.workArea ?? (matched ? { position: matched.position, size: matched.size } : null);
+        const monLeft = area ? area.position.x / scale : 0;
+        const monTop = area ? area.position.y / scale : 0;
+        const monRight = area ? (area.position.x + area.size.width) / scale : 1920;
+        const monBottom = area ? (area.position.y + area.size.height) / scale : 1080;
+        const stageX = clamp(requestedStageX, monLeft, monRight - PET_W);
+        const stageY = clampPetWindowY(requestedStageY, monTop, monBottom);
+        const windowY = clamp(stageY, monTop, monBottom - DESKTOP_H);
+        this.settingsStageOffsetY = stageY - windowY;
+        this.syncUIState();
+        try {
+          await invoke('set_window_bounds', {
+            x: Math.round(stageX - POPOVER_W), y: Math.round(windowY),
+            width: DESKTOP_W, height: DESKTOP_H,
+          });
+        } catch {
+          await this.resizeTauriWindowSafely(win, DESKTOP_W, DESKTOP_H);
+          await win.setPosition(new LogicalPosition(Math.round(stageX - POPOVER_W), Math.round(windowY)));
+        }
+        localStorage.setItem('mephisto-fixed-workspace', '1');
+        localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
+      } finally {
+        window.setTimeout(() => { this.programmaticWindowOp = false; }, 140);
       }
+      window.setTimeout(() => void this.settleWindowPositionAfterDrag(), 200);
+
       await win.onCloseRequested(async e => {
         e.preventDefault();
         this.scene3D.setPaused(true);
@@ -1597,14 +2133,14 @@ class MephistoApp {
         }
       });
     } catch (err) {
-      console.warn('Tauri bridge unavailable, running in web studio mode:', err);
+      console.warn('Tauri bridge unavailable, running in web preview mode:', err);
     }
   }
 
   private spawnKeyBubble(label: string, x: number, y: number): void {
     if (this.privacyMode) return;
     const el = document.createElement('div');
-    el.className = 'key-pop-bubble';
+    el.className = this.bubbleTheme === 'dark' ? 'key-pop-bubble dark' : 'key-pop-bubble';
     el.textContent = label;
     el.style.left = `${x.toFixed(1)}px`;
     el.style.top = `${y.toFixed(1)}px`;
