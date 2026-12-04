@@ -113,12 +113,12 @@ function createSoftContactShadowTexture(): THREE.CanvasTexture {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.48);
-  // Warm, airy neutral shadow instead of the cold blue-black (keeps it soft & non-gloomy)
-  grad.addColorStop(0.0, 'rgba(120, 112, 100, 0.09)');
-  grad.addColorStop(0.45, 'rgba(120, 112, 100, 0.04)');
-  grad.addColorStop(0.78, 'rgba(120, 112, 100, 0.008)');
-  grad.addColorStop(1.0, 'rgba(120, 112, 100, 0.0)');
+  // KuroCat-style: pure-black with a solid-ish center that feathers out fast.
+  // Inner stop starts at r=28 (big solid core) and fades to transparent by r=122.
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.11, size / 2, size / 2, size * 0.48);
+  grad.addColorStop(0.0, 'rgba(0, 0, 0, 0.42)');
+  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.18)');
+  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(canvas);
@@ -150,8 +150,6 @@ export class MephistoScene3D {
 
   private readonly peripherals = new KeyboardMouse3D();
   private readonly character = new MephistoCharacter3D();
-  private readonly shadowPlane: THREE.Mesh;
-  private readonly shadowMat: THREE.ShadowMaterial;
   private readonly contactShadowGroup = new THREE.Group();
   private readonly contactShadowMat: THREE.MeshBasicMaterial;
   private readonly keyLight: THREE.DirectionalLight;
@@ -171,6 +169,9 @@ export class MephistoScene3D {
   private customPeckKeys: string[] = ['Space', 'Enter', 'Backspace'];
   private autoDemo = false;
   private lightweightMode = false;
+  // Full (non-docked) fake-shadow opacity for the current theme; the live opacity
+  // fades this toward 0 while peeking/docked so no shadow lingers under the rolled body.
+  private contactShadowFullOpacity = 0.55;
 
   // Smart handoff: while mouse was active in last 1.5s, mouse-side wing stays on mouse!
   private mouseActiveTimer = 0;
@@ -293,8 +294,8 @@ export class MephistoScene3D {
     });
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.setSize(w, h);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Fake-shadow only (no real castShadow) — keep the shadow map off for perf.
+    this.renderer.shadowMap.enabled = false;
     // Neutral (Khronos PBR Neutral) keeps keycap whites & ruby faithful while rolling off highlights
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -341,18 +342,9 @@ export class MephistoScene3D {
 
     this.keyLight = new THREE.DirectionalLight(0xfffaf0, 1.85);
     this.keyLight.position.set(2.2, 6.5, 4.0);
-    this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(2048, 2048);
-    this.keyLight.shadow.camera.near = 1;
-    this.keyLight.shadow.camera.far = 18;
-    const d = 3.6;
-    this.keyLight.shadow.camera.left = -d;
-    this.keyLight.shadow.camera.right = d;
-    this.keyLight.shadow.camera.top = d;
-    this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.00035;
-    this.keyLight.shadow.normalBias = 0.02;
-    this.keyLight.shadow.radius = 7;
+    // KuroCat-style fake-shadow approach: NO real castShadow (that heavy projected
+    // shadow is the main source of the "gloomy" look) — only a soft fake blob below.
+    this.keyLight.castShadow = false;
     this.scene.add(this.keyLight);
 
     const fillLight = new THREE.DirectionalLight(0xfff3e2, 0.75);
@@ -363,19 +355,13 @@ export class MephistoScene3D {
     this.rimLight.position.set(-1.8, 3.2, -4.6);
     this.scene.add(this.rimLight);
 
-    // Ultra-soft directional shadow plane + feathered ground Ambient Occlusion contact shadows
-    this.shadowMat = new THREE.ShadowMaterial({ opacity: 0.05 });
-    this.shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), this.shadowMat);
-    this.shadowPlane.rotation.x = -Math.PI * 0.5;
-    this.shadowPlane.position.y = 0;
-    this.shadowPlane.receiveShadow = true;
-    this.scene.add(this.shadowPlane);
-
+    // KuroCat-style fake contact shadow: a soft pure-black radial blob under the body
+    // (no real castShadow), kept deliberately airy so the character never looks gloomy.
     this.contactShadowMat = new THREE.MeshBasicMaterial({
       map: createSoftContactShadowTexture(),
       transparent: true,
       depthWrite: false,
-      opacity: 0.24,
+      opacity: 0.55,
     });
     const crowAo = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 2.05), this.contactShadowMat);
     crowAo.rotation.x = -Math.PI * 0.5;
@@ -836,7 +822,6 @@ export class MephistoScene3D {
     this.character.setEdgeDock(dock);
     if (docked) this.character.setGrabOffset(0, 0, 0, false);
     this.peripherals.root.visible = !docked;
-    this.shadowPlane.visible = !docked && !this.lightweightMode;
     this.contactShadowGroup.visible = !docked;
     this.releaseInput();
     if (this.behavior.held) {
@@ -1181,14 +1166,6 @@ export class MephistoScene3D {
     this.lightweightMode = enabled;
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.handleResize();
-    this.renderer.shadowMap.enabled = !enabled;
-    this.shadowPlane.visible = !enabled;
-    if (enabled) {
-      this.keyLight.shadow.map?.dispose();
-      this.keyLight.shadow.map = null;
-    } else {
-      this.renderer.shadowMap.needsUpdate = true;
-    }
   }
 
   public setTransparentMode(transparent: boolean): void {
@@ -1199,18 +1176,15 @@ export class MephistoScene3D {
   private applyCanvasAppearance(): void {
     this.renderer.setClearColor(0x000000, 0);
     if (this.transparentMode) {
-      this.shadowMat.opacity = 0.05;
-      this.contactShadowMat.opacity = 0.26;
+      this.contactShadowFullOpacity = 0.45;
       this.hemiLight.intensity = 1.1;
       this.rimLight.intensity = 1.0;
     } else if (this.canvasTheme === 'light') {
-      this.shadowMat.opacity = 0.04;
-      this.contactShadowMat.opacity = 0.24;
+      this.contactShadowFullOpacity = 0.55;
       this.hemiLight.intensity = 1.05;
       this.rimLight.intensity = 0.9;
     } else {
-      this.shadowMat.opacity = 0.10;
-      this.contactShadowMat.opacity = 0.38;
+      this.contactShadowFullOpacity = 0.62;
       this.hemiLight.intensity = 1.1;
       this.rimLight.intensity = 1.3;
     }
@@ -2179,8 +2153,11 @@ export class MephistoScene3D {
       this.updateWings(dt);
       this.updateParticles(dt);
 
-      // Keep soft ground contact AO shadow gently gliding beneath Mephisto's scooting body
+      // Keep soft ground contact AO shadow gently gliding beneath Mephisto's scooting body.
+      // Fade it out as the body rolls to the edge (keyboardReveal -> 0) so no shadow lingers
+      // under the peeking/rolled pose.
       this.contactShadowGroup.position.x = this.character.getCurrentWorldX();
+      this.contactShadowMat.opacity = this.contactShadowFullOpacity * keyboardReveal;
 
       // Smooth camera reset & responsive framing glide
       if (this.resettingCamera) {

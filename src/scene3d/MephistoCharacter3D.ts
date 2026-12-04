@@ -1827,15 +1827,19 @@ export class MephistoCharacter3D {
     const angryHuffYaw = -mSign * 0.18 * this.poseBlend.angry * (1 - this.edgeBlend);
     const angryHuffRoll = mSign * 0.06 * this.poseBlend.angry * (1 - this.edgeBlend);
     const headYaw = idleHeadYaw + angryHuffYaw + vigYaw + this.peckYaw * 0.60 + gazeHeadYaw;
+    // While peeking/rolled, the body leans ~73° (edgeLeanZ) onto its side. Counter-roll
+    // the head the other way so the face stays forward-facing (KuroCat's gentle tilt) instead
+    // of flopping over. Keep a touch of lean so it still reads as "peeking over".
+    const edgeHeadCounterRoll = -this.edgeSignCur * 1.28 * this.edgeBlend * 0.82;
     const headRoll =
-      idleHeadRoll +
+      (idleHeadRoll + vigRoll) * (1 - this.edgeBlend) +
       angryHuffRoll +
-      vigRoll +
-      Math.sin(this.petWigglePhase) * 0.11 * petFactor +
-      singSway * 0.9 -
+      Math.sin(this.petWigglePhase) * 0.11 * petFactor * (1 - this.edgeBlend) +
+      singSway * 0.9 * (1 - this.edgeBlend) -
       this.sleepSquashCur * 0.08 +
-      dizzySwayZ * 0.72 +
-      THREE.MathUtils.clamp(this.headShakePos * 0.65, -0.45, 0.45);
+      dizzySwayZ * 0.72 * (1 - this.edgeBlend) +
+      THREE.MathUtils.clamp(this.headShakePos * 0.65, -0.45, 0.45) +
+      edgeHeadCounterRoll;
     this.headGroup.rotation.set(headPitch, headYaw, headRoll);
 
     this.applyHeadBendToUnifiedBody(headPitch, headYaw, headRoll, headOffY, headOffZ);
