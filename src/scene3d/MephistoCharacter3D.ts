@@ -694,7 +694,10 @@ class StickerFaceCanvas {
 // 1.505 high / 1.27 wide model -> KuroCat's roughly 1.78 high / 1.44 wide desk pet.
 // Character proportion only; the overall size slider scales the whole viewport.
 export const MEPHISTO_SCALE = 1.40;
-export const MEPHISTO_REST_Z = -0.74;
+// Sits a little further back than the keyboard so there is a readable sliver of desk between the
+// belly and the top row — at -0.74 the belly silhouette touched the keyboard and, once the bird
+// leaned in to peck, it looked like the body was resting on the keys.
+export const MEPHISTO_REST_Z = -0.98;
 
 export class MephistoCharacter3D {
   public readonly root = new THREE.Group();
@@ -1819,10 +1822,12 @@ export class MephistoCharacter3D {
     this.rigGroup.position.set(
       this.scootCurX * (1 - this.edgeBlend) + this.grabOffset.x,
       Math.max(-0.06, this.bouncePos * THREE.MathUtils.lerp(0.10, 0.02, Math.max(this.poseBlend.sleep, this.poseBlend.waking))) +
-        this.peckDipY * 0.30 +
+        // The peck is a neck reach, not a body lunge: the belly stays planted on the desk, so the
+        // body only dips/advances a token amount and the head does the travelling (see headOffZ).
+        this.peckDipY * 0.10 +
         this.grabLiftCur * 0.14 + this.grabOffset.y -
         this.sleepSquashCur * 0.035,
-      this.peckFwdZ * 0.55
+      this.peckFwdZ * 0.12
     );
     const idleTorsoYaw = mSign * 0.10 * asym;
     this.rigGroup.rotation.set(
@@ -1855,10 +1860,11 @@ export class MephistoCharacter3D {
     const gazeHeadYaw = this.gazeCurX * THREE.MathUtils.lerp(0.12, 0.52, this.edgeBlend) * gazeHeadFollow;
     const gazeHeadPitch = this.gazeCurY * THREE.MathUtils.lerp(0.08, 0.22, this.edgeBlend) * gazeHeadFollow;
     const headOffY =
-      this.peckDipY * 0.42 -
+      this.peckDipY * 0.62 -
       petFactor * 0.025 -
       this.sleepSquashCur * 0.04;
-    const headOffZ = this.peckFwdZ * 0.40 + this.sleepSquashCur * 0.03;
+    // Carries the reach that the body no longer makes, so the beak still visibly stabs at the key.
+    const headOffZ = this.peckFwdZ * 0.62 + this.sleepSquashCur * 0.03;
     this.headGroup.position.set(0, 0.84 + headOffY, 0.005 + headOffZ);
     const idleHeadPitch = 0.03 * asym;
     const idleHeadYaw = -mSign * 0.09 * asym;
