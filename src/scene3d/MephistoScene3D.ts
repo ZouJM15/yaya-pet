@@ -1106,9 +1106,10 @@ export class MephistoScene3D {
       const dist = normal.zDistToBird; // Exact 1:1 Z distance to Mephisto so edge size equals typing size!
       const halfW = dist * tanHalfH;
       const edgeSign = this.edgeDock === 'left' ? -1 : 1;
-      // Tuck the body further off-screen so only the head, ruff & gripping hands peek out (KuroCat-style),
-      // and lower the vertical target so the rolled body's underside is fully visible instead of clipped.
-      this.idealCamTarget.set(-edgeSign * (halfW + 1.30), 0.72, MEPHISTO_REST_Z);
+      // Tuck the body off-screen but keep the head + ruff clearly peeking out
+      // (KuroCat-style), and lower the vertical target so the rolled body's
+      // underside is fully visible instead of clipped.
+      this.idealCamTarget.set(-edgeSign * (halfW + 0.82), 0.78, MEPHISTO_REST_Z);
       this.idealCamPos.set(
         this.idealCamTarget.x,
         this.idealCamTarget.y + 0.10,

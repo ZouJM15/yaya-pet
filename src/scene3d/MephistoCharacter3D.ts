@@ -777,6 +777,10 @@ export class MephistoCharacter3D {
   private cawTimer = 0;
   private starryTimer = 0;
   private starryDuration = 2.5;
+  // Continuous starry charge (0..1) that builds up while petting and decays
+  // gently afterwards, so starry eyes are earned by interaction instead of
+  // only appearing on a single click.
+  private starryCharge = 0;
   private happyBoost = 0;
 
   // Idle asymmetry direction (-1 when mouse is on viewer-left, +1 when on viewer-right)
@@ -1360,6 +1364,7 @@ export class MephistoCharacter3D {
   public triggerStarryEyes(durationSec = 2.8): void {
     this.starryDuration = durationSec;
     this.starryTimer = durationSec;
+    this.starryCharge = 1;
     this.triggerBounce(1.35);
   }
 
@@ -1499,8 +1504,11 @@ export class MephistoCharacter3D {
   }
 
   public addPettingEnergy(amount: number): void {
-    this.starryTimer = 0;
+    // Petting no longer clears the starry timer; instead it charges up the
+    // continuous starry amount so longer/steadier petting makes starry eyes
+    // glow in gradually (and they linger afterwards).
     this.happyBoost = Math.min(1.3, this.happyBoost + amount);
+    this.starryCharge = Math.min(1, this.starryCharge + amount * 0.9);
   }
 
   public isBeingPetted(): boolean {
@@ -1940,6 +1948,10 @@ export class MephistoCharacter3D {
     if (this.starryTimer > 0) {
       this.starryTimer = Math.max(0, this.starryTimer - dt);
     }
+    // Starry charge decays slowly when no longer petting, so the glow lingers.
+    if (this.starryCharge > 0 && this.happyBoost < 0.22) {
+      this.starryCharge = Math.max(0, this.starryCharge - dt * 0.12);
+    }
     let starryAlpha = 0;
     if (this.behaviorState === 'starry') {
       starryAlpha = 1.0;
@@ -1947,7 +1959,10 @@ export class MephistoCharacter3D {
       const norm = this.starryTimer / Math.max(0.1, this.starryDuration);
       // Hold the sparkle near full, then fade it out gently so starry eyes linger
       // a little longer instead of vanishing abruptly.
-      starryAlpha = norm > 0.82 ? 1.0 : Math.pow(norm / 0.82, 1.1);
+      starryAlpha = Math.max(norm > 0.82 ? 1.0 : Math.pow(norm / 0.82, 1.1), this.starryCharge);
+    } else if (this.starryCharge > 0.02) {
+      // Continuous starry amount from petting, eased for a smooth appearance.
+      starryAlpha = Math.pow(this.starryCharge, 1.25);
     }
 
     let activeFaceMood: FaceMood3D =
@@ -1957,12 +1972,14 @@ export class MephistoCharacter3D {
       activeFaceMood = 'privacy';
     } else if (this.cawTimer > 0) {
       activeFaceMood = 'caw';
+    } else if (petFactor > 0.25 && (this.behaviorState === 'idle' || this.behaviorState === 'work' || this.behaviorState === 'happy')) {
+      // Happy = the closed-eye ∩ smile (like KuroCat's chin-rub squint).
+      // While actively being petted the closed-eye smile takes priority; the
+      // starry charge then shows through once petting stops and happy decays.
+      activeFaceMood = 'happy';
     } else if (starryAlpha > 0.015) {
       // Starry sparkle keeps the round open eye (star highlights on the pupil).
       activeFaceMood = 'idle';
-    } else if (petFactor > 0.25 && (this.behaviorState === 'idle' || this.behaviorState === 'work' || this.behaviorState === 'happy')) {
-      // Happy = the closed-eye ∩ smile (like KuroCat's chin-rub squint).
-      activeFaceMood = 'happy';
     }
 
     this.pupilRoundness +=
