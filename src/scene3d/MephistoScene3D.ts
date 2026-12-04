@@ -1520,10 +1520,8 @@ export class MephistoScene3D {
     if (!wasHeld) this.keyTimestamps.push(now);
     const apm = this.computeAPM(now);
     this.callbacks.onStats?.(this.totalKeys, apm);
-    if (!this.privacyMode && apm >= 160 && this.behavior.state !== 'angry' && now - this.lastSparkleAt > 5000) {
-      this.lastSparkleAt = now;
-      this.character.triggerStarryEyes(2.8);
-    }
+    // Typing never awards starry eyes. Hammering the keyboard is supposed to *annoy* the bird —
+    // the sparkle reward used to fire at 160 APM and stole the angry face from every fast typist.
     const furiousKeys = this.keyTimestamps.filter(t => now - t <= 1700);
     if (this.behavior.state !== 'angry' && furiousKeys.length >= 15) {
       this.behavior.anger();

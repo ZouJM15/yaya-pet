@@ -13,7 +13,7 @@ import {
   type KeyboardLayoutSpec,
   type KeySpec3D,
 } from './keyboardData';
-import { CROW_GREY_HEX, createCrowBlackMaterial } from './crowPalette';
+import { CROW_GREY_HEX, CROW_COLLAR_WHITE, createCrowBlackMaterial } from './crowPalette';
 
 /**
  * Near-black chassis parts borrow the bird's velvet finish so the keyboard and the crow read as one
@@ -87,7 +87,8 @@ function buildKeyPalette(
   warmBase = false
 ): KeyPalette {
   const accentNum = new THREE.Color(accentHex).getHex();
-  const alphaBg = warmBase ? '#e7e4dc' : '#e9e7e2';
+  // Keycaps wear the crow's collar white, not the old warm cream: one white across the desk set.
+  const alphaBg = CROW_COLLAR_WHITE;
   const isContrast = variant === 'contrast';
   const lum = (() => {
     const c = new THREE.Color(accentHex);
@@ -102,7 +103,7 @@ function buildKeyPalette(
     accentStrip: accentNum,
     alphaBg,
     alphaFg: '#24262e',
-    modBg: isContrast ? '#383a44' : warmBase ? '#d5d1c8' : '#d6d4cf',
+    modBg: isContrast ? '#383a44' : warmBase ? '#e2e5ef' : '#e6e9f2',
     modFg: isContrast ? '#efede8' : '#2d303a',
     primaryBg: accentHex,
     primaryFg,

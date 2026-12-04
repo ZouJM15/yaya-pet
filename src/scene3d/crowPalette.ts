@@ -15,6 +15,13 @@ import * as THREE from 'three';
 export const CROW_GREY_HEX = 0x20222a;
 export const CROW_SHEEN_HEX = 0x626a7f;
 
+/**
+ * The white lace ruff around the crow's neck. It is the reference white for the whole desk set:
+ * the keyboard's keycaps are painted with it so the peripheral and the bird share one white instead
+ * of the warm cream the caps used to have.
+ */
+export const CROW_COLLAR_WHITE = '#f5f6fa';
+
 /** Finish shared by the bird's body and every chassis part that should match it. */
 export const CROW_PLUSH_FINISH = {
   roughness: 0.85,
