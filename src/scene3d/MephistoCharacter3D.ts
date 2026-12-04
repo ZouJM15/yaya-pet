@@ -38,6 +38,13 @@ const CROW_DARK_HEX = 0x373a46;
 const CROW_SHEEN_HEX = 0x626a7f;
 const COLLAR_WHITE_HEX = 0xe6e4de;
 
+/**
+ * How much colour-matched emissive to fade in on the body while edge-peeking, expressed as the
+ * edgeBlend multiplier. Stands in for KuroCat's shader brightness floor (`mix(0.84, 1.08, ...)`)
+ * so the rolled body's unlit half never reads as a heavy shadow blob.
+ */
+const EDGE_SHADOW_LIFT = 0.30;
+
 function parseHexRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
   const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
@@ -844,6 +851,9 @@ export class MephistoCharacter3D {
       sheen: 0.90,
       sheenColor: new THREE.Color(CROW_SHEEN_HEX),
       sheenRoughness: 0.48,
+      // Colour-matched emissive, ramped up only while edge-peeking (see applyEdgeShadowLift).
+      emissive: new THREE.Color(CROW_GREY_HEX),
+      emissiveIntensity: 0,
     });
     this.bodyMat = crowBodyMat;
     this.wingMat = crowBodyMat.clone();
@@ -868,6 +878,8 @@ export class MephistoCharacter3D {
       sheen: 0.6,
       sheenColor: new THREE.Color(0xffffff),
       sheenRoughness: 0.6,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0,
     });
     this.collarMat = ruffCollarMat;
 
@@ -1063,6 +1075,8 @@ export class MephistoCharacter3D {
       color: 0xf5f4f2,
       roughness: 0.82,
       metalness: 0.0,
+      emissive: new THREE.Color(0xf5f4f2),
+      emissiveIntensity: 0,
     });
     // Keep the fists tinted to the current body colour when the preset changes.
     this.edgeFistMat = fistMat;
@@ -1384,11 +1398,36 @@ export class MephistoCharacter3D {
     return { ...this.appearance };
   }
 
+  /**
+   * KuroCat's fur shader has a hard brightness floor: `shadeMul = mix(0.84, 1.08, ...)`, so the
+   * shadow side of its body never drops below ~84% of the lit side and reads as soft plush, never
+   * as a heavy dark blob. A PBR `MeshPhysicalMaterial` has no such floor — once the body rolls onto
+   * its side to peek, the ground-facing half receives almost no direct light and collapses toward
+   * near-ambient, which is exactly the "heavy shadow under the body" look.
+   *
+   * Equivalently here: fade in a colour-matched emissive while peeking. Because the emissive tint
+   * is the material's own colour, a white preset only loses its muddy grey shadow face while a dark
+   * preset stays dark (it just stops being pitch black). No fake floor-shadow mesh is involved.
+   */
+  private applyEdgeShadowLift(): void {
+    const lift = this.edgeBlend * EDGE_SHADOW_LIFT;
+    this.bodyMat.emissiveIntensity = lift;
+    this.wingMat.emissiveIntensity = lift;
+    this.tuftMat.emissiveIntensity = lift;
+    this.tailMat.emissiveIntensity = lift;
+    // Ruff collar is vertex-coloured (white lace + tinted ribbon), so a neutral low lift is used.
+    this.collarMat.emissiveIntensity = lift * 0.55;
+    // The little gripping fists peek out over the edge too, so they get the same treatment.
+    if (this.edgeFistMat) this.edgeFistMat.emissiveIntensity = lift;
+  }
+
   public setAppearance(next: CharacterAppearance): void {
     const prev = this.appearance;
     this.appearance = { ...next };
 
     this.bodyMat.color.set(next.featherColor);
+    // Keep the peek-time shadow lift colour-matched to the body so it never tints the plush.
+    this.bodyMat.emissive.set(next.featherColor);
     const isOrigDark = next.preset === 'mephisto-dark';
     const sheen = isOrigDark
       ? new THREE.Color(CROW_SHEEN_HEX)
@@ -1396,6 +1435,7 @@ export class MephistoCharacter3D {
     this.bodyMat.sheenColor.copy(sheen);
 
     this.tuftMat.color.set(next.tuftColor);
+    this.tuftMat.emissive.set(next.tuftColor);
     this.tuftMat.sheenColor.copy(
       next.preset === 'mephisto-dark'
         ? new THREE.Color(CROW_SHEEN_HEX)
@@ -1403,6 +1443,7 @@ export class MephistoCharacter3D {
     );
 
     this.tailMat.color.set(next.tailColor);
+    this.tailMat.emissive.set(next.tailColor);
     this.tailMat.sheenColor.copy(
       next.preset === 'mephisto-dark'
         ? new THREE.Color(CROW_SHEEN_HEX)
@@ -1413,6 +1454,7 @@ export class MephistoCharacter3D {
       next.preset === 'mephisto-dark'
         ? new THREE.Color(CROW_SHEEN_HEX)
         : new THREE.Color(next.wingColor).lerp(new THREE.Color(0xffffff), 0.35);
+    this.wingMat.emissive.set(next.wingColor);
     this.leftWing.setColor(next.wingColor, wingSheen);
     this.rightWing.setColor(next.wingColor, wingSheen);
 
@@ -1430,7 +1472,10 @@ export class MephistoCharacter3D {
     this.beakMat.color.set(next.beakColor);
 
     // Edge-docked fists follow the body colour so they read as the same plush material.
-    if (this.edgeFistMat) this.edgeFistMat.color.set(next.featherColor);
+    if (this.edgeFistMat) {
+      this.edgeFistMat.color.set(next.featherColor);
+      this.edgeFistMat.emissive.set(next.featherColor);
+    }
   }
 
   public setIdleMouseSide(side: 'left' | 'right', active = true): void {
@@ -1628,6 +1673,7 @@ export class MephistoCharacter3D {
     this.collarMesh.scale.set(1 - 0.05 * g, 1, 1 - 0.04 * g);
     const edgeTarget = this.edgeDock === 'none' ? 0 : 1;
     this.edgeBlend += (edgeTarget - this.edgeBlend) * (1 - Math.exp(-12 * dt));
+    this.applyEdgeShadowLift();
     const edgeShoulderX = 0.12 * this.edgeBlend;
     const edgeShoulderY = 0.19 * this.edgeBlend;
     this.shoulderAnchorLeft.position.set(-(0.39 - 0.055 * g + edgeShoulderX), 0.72 + 0.04 * g - edgeShoulderY, 0.05);
