@@ -273,7 +273,6 @@ export class MephistoScene3D {
   private paused = false;
 
   private readonly tmpVec = new THREE.Vector3();
-  private readonly tmpHeadWorld = new THREE.Vector3();
   private readonly resizeObserver: ResizeObserver;
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks = {}) {
@@ -1098,13 +1097,13 @@ export class MephistoScene3D {
       const dist = normal.zDistToBird; // Exact 1:1 Z distance to Mephisto so edge size equals typing size!
       const halfW = dist * tanHalfH;
       const edgeSign = this.edgeDock === 'left' ? -1 : 1;
-      // Keep the body tucked off-screen with the head + ruff peeking out while the
-      // body stays nearly upright (Mephisto's face can't roll sideways). Aim the
-      // camera at the head height so the upright peeking face reads clearly.
-      this.idealCamTarget.set(-edgeSign * (halfW + 0.72), 0.88, MEPHISTO_REST_Z);
+      // Tuck the body off-screen but keep the head + ruff clearly peeking out
+      // (KuroCat-style), and lower the vertical target so the rolled body's
+      // underside is fully visible instead of clipped.
+      this.idealCamTarget.set(-edgeSign * (halfW + 0.82), 0.78, MEPHISTO_REST_Z);
       this.idealCamPos.set(
         this.idealCamTarget.x,
-        this.idealCamTarget.y + 0.28,
+        this.idealCamTarget.y + 0.10,
         MEPHISTO_REST_Z + dist
       );
       return;
@@ -2154,31 +2153,14 @@ export class MephistoScene3D {
       this.updateWings(dt);
       this.updateParticles(dt);
 
-      // Hide the fake contact shadow entirely while peeking/edge-docked (match KuroCat).
-      this.contactShadowGroup.visible = !(this.edgeDock !== 'none' || this.edgePreview !== 'none' || this.edgePreviewBlend > 0.05);
+      // Keep soft ground contact AO shadow gently gliding beneath Mephisto's scooting body.
+      // Fade it out as the body rolls to the edge (keyboardReveal -> 0) so no shadow lingers
+      // under the peeking/rolled pose.
+      this.contactShadowGroup.position.x = this.character.getCurrentWorldX();
       this.contactShadowMat.opacity = this.contactShadowFullOpacity * keyboardReveal;
 
-      // While edge-docked, continuously aim the camera at the head's ACTUAL world position so
-      // the head peeks out from the screen edge instead of getting tucked out of frame. The
-      // body rolls onto its side to reach the head inward, so we track the live head transform
-      // each frame (after character.update) rather than guessing a fixed offset.
-      if (this.edgeDock !== 'none') {
-        const edgeSign = this.edgeDock === 'left' ? -1 : 1;
-        const headWorld = this.character.getHeadTopWorld(this.tmpHeadWorld);
-        // Place the camera target just inside the screen edge relative to the head, so the
-        // head reads as peeking out with the body hidden off-screen.
-        const desiredTargetX = headWorld.x - edgeSign * 0.30;
-        const desiredTargetY = headWorld.y - 0.04;
-        const follow = 1 - Math.exp(-10 * dt);
-        this.controls.target.x += (desiredTargetX - this.controls.target.x) * follow;
-        this.controls.target.y += (desiredTargetY - this.controls.target.y) * follow;
-        this.camera.position.x += (desiredTargetX - this.camera.position.x) * follow;
-        this.camera.position.y += (desiredTargetY + 0.30 - this.camera.position.y) * follow;
-      }
-
-      // Smooth camera reset & responsive framing glide. While edge-docked the head-follow
-      // block above already drives the camera every frame, so skip the fixed-reset lerp.
-      if (this.resettingCamera && this.edgeDock === 'none') {
+      // Smooth camera reset & responsive framing glide
+      if (this.resettingCamera) {
         const k = 1 - Math.exp(-8 * dt);
         this.camera.position.lerp(this.idealCamPos, k);
         this.controls.target.lerp(this.idealCamTarget, k);
@@ -2190,8 +2172,6 @@ export class MephistoScene3D {
           this.controls.target.copy(this.idealCamTarget);
           this.resettingCamera = false;
         }
-      } else if (this.edgeDock !== 'none') {
-        this.resettingCamera = false;
       }
 
       this.controls.update();
