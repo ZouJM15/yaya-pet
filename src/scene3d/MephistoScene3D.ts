@@ -2154,9 +2154,11 @@ export class MephistoScene3D {
       this.updateParticles(dt);
 
       // Keep soft ground contact AO shadow gently gliding beneath Mephisto's scooting body.
-      // Fade it out as the body rolls to the edge (keyboardReveal -> 0) so no shadow lingers
-      // under the peeking/rolled pose.
+      // Hide it entirely while peeking/edge-docked (matching KuroCat, which sets
+      // catShadow.visible = false whenever peekAmt > 0.35) so no shadow lingers.
       this.contactShadowGroup.position.x = this.character.getCurrentWorldX();
+      const peekHidden = this.edgeDock !== 'none' || this.edgePreview !== 'none' || this.edgePreviewBlend > 0.05;
+      this.contactShadowGroup.visible = !peekHidden;
       this.contactShadowMat.opacity = this.contactShadowFullOpacity * keyboardReveal;
 
       // Smooth camera reset & responsive framing glide
