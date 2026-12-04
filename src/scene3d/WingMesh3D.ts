@@ -58,7 +58,7 @@ export class WingMesh3D {
     this.colors = new Float32Array(totalVerts * 3);
 
     const indices: number[] = [];
-    this.colors.fill(0.98);
+    this.colors.fill(1);
     const tipIndex = totalVerts - 1;
     for (let j = 0; j < RAD_SEGS; j++) {
       const next = (j + 1) % RAD_SEGS;
@@ -67,8 +67,7 @@ export class WingMesh3D {
         const ring = 1 + i * RAD_SEGS;
         const a = ring + j;
         const d = ring + next;
-        const shade = 0.98 + ringDirections[j].y * 0.035 + (i + 1) / LEN_SEGS * 0.015;
-        this.colors.fill(shade, a * 3, a * 3 + 3);
+        this.colors.fill(1, a * 3, a * 3 + 3);
         if (i === LEN_SEGS - 2) {
           indices.push(a, tipIndex, d);
         } else {

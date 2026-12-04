@@ -67,29 +67,29 @@ function buildKeyPalette(
   warmBase = false
 ): KeyPalette {
   const accentNum = new THREE.Color(accentHex).getHex();
-  const alphaBg = warmBase ? '#f3efe6' : '#f3f2ef';
+  const alphaBg = warmBase ? '#e7e4dc' : '#e9e7e2';
   const isContrast = variant === 'contrast';
   const lum = (() => {
     const c = new THREE.Color(accentHex);
     return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
   })();
-  const primaryFg = lum > 0.65 ? '#24262e' : '#ffffff';
+  const primaryFg = lum > 0.65 ? '#24262e' : '#f4f2ee';
   const wasdFg = lum > 0.65 ? '#b37412' : accentHex;
   return {
-    caseColor: isContrast ? 0x323540 : 0x2c2f38,
-    plateColor: 0x20222a,
+    caseColor: isContrast ? 0x262830 : 0x202228,
+    plateColor: 0x18191f,
     accentStrip: accentNum,
     alphaBg,
     alphaFg: '#24262e',
-    modBg: isContrast ? '#414452' : warmBase ? '#e4dfd4' : '#e4e3ea',
-    modFg: isContrast ? '#f2f3f8' : '#353844',
+    modBg: isContrast ? '#383a44' : warmBase ? '#d5d1c8' : '#d6d4cf',
+    modFg: isContrast ? '#efede8' : '#2d303a',
     primaryBg: accentHex,
     primaryFg,
     wasdBg: alphaBg,
     wasdFg,
     spaceBg: alphaBg,
     activeEmissive: accentNum,
-    mouseBody: warmBase ? 0xf3f0e8 : 0xf2f1ee,
+    mouseBody: warmBase ? 0xe9e6de : 0xeae8e3,
     mouseWheel: isContrast ? 0x5c606d : accentNum,
     mouseSeam: 'rgba(68, 72, 86, 0.44)',
   };
@@ -349,7 +349,7 @@ export class KeyboardMouse3D {
   }
 
   public getMouseViewerSide(): 'left' | 'right' {
-    return this.orientation === 'mephisto' ? 'left' : 'right';
+    return 'left';
   }
 
   public setLayout(id: KeyboardLayoutId): void {
@@ -362,6 +362,9 @@ export class KeyboardMouse3D {
   public setOrientation(orient: KeyboardOrientation): void {
     if (this.orientation === orient) return;
     this.orientation = orient;
+    this.mouseTargetX = this.mouseCurX = 0;
+    this.mouseTargetZ = this.mouseCurZ = 0;
+    this.mouseMoveGroup.position.set(0, 0, 0);
     this.applyOrientation();
   }
 
@@ -391,7 +394,7 @@ export class KeyboardMouse3D {
     } else if (theme === 'retro') {
       this.activePalette = buildKeyPalette('#ea862c', variant, true);
     } else {
-      this.activePalette = buildKeyPalette('#d62840', variant, false);
+      this.activePalette = buildKeyPalette('#b02334', variant, false);
     }
     this.rebuildKeyboard();
     this.applyMousePalette();
@@ -447,7 +450,7 @@ export class KeyboardMouse3D {
 
     const spec: KeyboardLayoutSpec = KEYBOARD_LAYOUTS[this.layoutId];
     const pal = this.activePalette;
-    const u = spec.unitSize * 0.72;
+    const u = spec.unitSize;
     const isMac = Boolean(spec.isMacBook);
 
     const innerW = spec.totalUnitsW * u;
@@ -459,7 +462,7 @@ export class KeyboardMouse3D {
     this.boardWidth = innerW + padX * 2;
     this.boardDepth = innerD + padZBack + padZFront;
 
-    const caseH = isMac ? 0.052 : 0.128;
+    const caseH = isMac ? 0.042 : 0.112;
     const caseColor = isMac ? 0xd2d6de : pal.caseColor;
 
     // 0. Flat cloud-soft ground AO contact shadow directly on the desk beneath the keyboard (y = 0.0015)
@@ -527,7 +530,8 @@ export class KeyboardMouse3D {
 
     // 4. Sculpted rounded-bevel PBT keycaps + crisp flush medium-weight top legends!
     const gap = isMac ? 0.015 : 0.017;
-    const capH = isMac ? 0.025 : 0.072;
+    const capH = isMac ? 0.016 : this.layoutId === '108' ? 0.048
+      : this.layoutId === '98' ? 0.052 : 0.056;
     const originX = -innerW * 0.5;
     const originZ = -innerD * 0.5;
 
@@ -553,6 +557,7 @@ export class KeyboardMouse3D {
 
       const capGeo = createSculptedKeycapGeometry(kw, capH, kd, isMac);
       const capMesh = new THREE.Mesh(capGeo, bodyMat);
+      capMesh.userData.keyCode = k.code;
       capMesh.castShadow = true;
       capMesh.receiveShadow = true;
       keyGroup.add(capMesh);
@@ -570,6 +575,7 @@ export class KeyboardMouse3D {
           polygonOffsetFactor: -2,
         });
         const decal = new THREE.Mesh(decalGeo, decalMat);
+        decal.userData.keyCode = k.code;
         // Sits cleanly ABOVE the keycap top surface so letters NEVER clip inside the dish rim!
         decal.position.y = capH * 0.5 + 0.0014;
         keyGroup.add(decal);
@@ -587,8 +593,8 @@ export class KeyboardMouse3D {
       });
     }
 
-    this.keyboardTiltGroup.rotation.x = isMac ? 0.032 : 0.075;
-    this.keyboardTiltGroup.position.y = isMac ? 0.008 : 0.026;
+    this.keyboardTiltGroup.rotation.x = 0.06;
+    this.keyboardTiltGroup.position.y = 0.015;
   }
 
   /**
@@ -599,7 +605,7 @@ export class KeyboardMouse3D {
    */
   private buildMouse(): void {
     const pal = this.activePalette;
-    this.mouseMoveGroup.scale.setScalar(0.80);
+    this.mouseMoveGroup.scale.setScalar(0.70);
 
     // Cloud-soft contact AO shadow right beneath the pebble mouse
     const mouseAo = new THREE.Mesh(
@@ -703,25 +709,38 @@ export class KeyboardMouse3D {
 
   private applyOrientation(): void {
     const facingMephisto = this.orientation === 'mephisto';
-    this.keyboardPivot.rotation.y = facingMephisto ? Math.PI : 0;
-    // Tuck keyboard back edge right up against Mephisto's lower belly & feet (z ≈ -0.04, zero awkward gap!)
-    this.keyboardPivot.position.set(0, 0, -0.04 + this.boardDepth * 0.5);
+    this.keyboardPivot.rotation.y = facingMephisto ? Math.PI - 0.042 : -0.042;
+    // KuroCat's desk center is offset toward the opposite side of the mouse.
+    this.keyboardPivot.position.set(0.24, 0, -0.04 + this.boardDepth * 0.5);
 
-    // Place compact ceramic pebble mouse snugly beside the pulled-in keyboard!
-    const sideSign = facingMephisto ? -1 : 1;
-    const mouseX = sideSign * (this.boardWidth * 0.5 + 0.32);
-    this.mousePivot.position.set(mouseX, 0, -0.04 + this.boardDepth * 0.52);
-    this.mousePivot.rotation.y = facingMephisto ? Math.PI : 0;
+    // Start with KuroCat's station, then preserve clearance for this layout's
+    // actual chassis width and the pointer's inward travel.
+    const referenceX = this.layoutId === '108' ? -1.46
+      : this.layoutId === '98' ? -1.32 : -1.16;
+    const yaw = this.keyboardPivot.rotation.y;
+    const keyboardLeft = this.keyboardPivot.position.x
+      - Math.abs(Math.cos(yaw)) * this.boardWidth * 0.5
+      - Math.abs(Math.sin(yaw)) * this.boardDepth * 0.5;
+    const mouseHalfWidth = 0.19;
+    const clearance = 0.045;
+    const inwardTravel = 0.06;
+    const mouseX = Math.min(referenceX, keyboardLeft - mouseHalfWidth - clearance - inwardTravel);
+    this.mousePivot.position.set(mouseX, 0.015, this.keyboardPivot.position.z - 0.12);
+    // Rotate the mouse toward the same user as the keyboard without changing sides.
+    this.mousePivot.rotation.y = facingMephisto ? -0.10 : Math.PI - 0.10;
 
     this.root.updateMatrixWorld(true);
   }
 
   public getDeskSpan(): { width: number; centerX: number } {
-    const kbLeft = -this.boardWidth * 0.5;
-    const kbRight = this.boardWidth * 0.5;
+    const yaw = this.keyboardPivot.rotation.y;
+    const halfW = Math.abs(Math.cos(yaw)) * this.boardWidth * 0.5
+      + Math.abs(Math.sin(yaw)) * this.boardDepth * 0.5;
+    const kbLeft = this.keyboardPivot.position.x - halfW;
+    const kbRight = this.keyboardPivot.position.x + halfW;
     const mx = this.mousePivot.position.x;
-    const minX = Math.min(kbLeft, mx - 0.32);
-    const maxX = Math.max(kbRight, mx + 0.32);
+    const minX = Math.min(kbLeft, mx - 0.30);
+    const maxX = Math.max(kbRight, mx + 0.25);
     return {
       width: maxX - minX,
       centerX: (minX + maxX) * 0.5,
@@ -733,7 +752,7 @@ export class KeyboardMouse3D {
     // Place near top edge of the keyboard on the side opposite the mouse so it never covers the mouse or lower corners.
     const mouseSide = this.getMouseViewerSide();
     const sideSign = mouseSide === 'left' ? 1 : -1;
-    const anchorX = sideSign * (this.boardWidth * 0.5 - 0.04);
+    const anchorX = this.keyboardPivot.position.x + sideSign * (this.boardWidth * 0.5 - 0.04);
     const anchorZ = -0.04 - 0.04;
     return out.set(anchorX, 0.36, anchorZ);
   }
@@ -754,9 +773,11 @@ export class KeyboardMouse3D {
   }
 
   public setMouseNormalized(nx: number, ny: number): void {
-    const sign = this.orientation === 'mephisto' ? -1 : 1;
-    this.mouseTargetX = THREE.MathUtils.clamp(nx, -1, 1) * 0.15 * sign;
-    this.mouseTargetZ = THREE.MathUtils.clamp(ny, -1, 1) * 0.14 * sign;
+    const worldX = THREE.MathUtils.clamp(nx, -1, 1) * (nx > 0 ? 0.06 : 0.11);
+    const worldZ = THREE.MathUtils.clamp(ny, -1, 1) * 0.07;
+    const direction = this.orientation === 'mephisto' ? 1 : -1;
+    this.mouseTargetX = worldX * direction;
+    this.mouseTargetZ = worldZ * direction;
   }
 
   public setMouseClick(button: 'left' | 'right' | 'middle', pressed: boolean): void {
@@ -803,21 +824,29 @@ export class KeyboardMouse3D {
     return pos.x < 0 ? 'left' : 'right';
   }
 
+  public getKeyCodeAtRay(raycaster: THREE.Raycaster): string | null {
+    if (!this.root.visible) return null;
+    const hit = raycaster.intersectObject(this.keyboardTiltGroup, true)[0];
+    if (!hit) return null;
+    return typeof hit.object.userData.keyCode === 'string'
+      ? hit.object.userData.keyCode : null;
+  }
+
   public getMouseDomeWorldPoint(
     clickBias: 'none' | 'left' | 'right' = 'none',
     out = new THREE.Vector3()
   ): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
     let lx = 0;
-    let ly = 0.195;
+    let ly = 0.170;
     let lz = -0.04;
     if (clickBias === 'left') {
       lx = -0.075;
-      ly = 0.172;
+      ly = 0.165;
       lz = -0.12;
     } else if (clickBias === 'right') {
       lx = 0.075;
-      ly = 0.172;
+      ly = 0.165;
       lz = -0.12;
     }
     out.set(lx, ly, lz);
@@ -826,26 +855,26 @@ export class KeyboardMouse3D {
   }
 
   public setDragSway(vx: number, vy: number): void {
-    // Inverted trailing lag so dragging Mephisto swings the suspended keyboard realistically behind motion.
-    this.dragSwayXTarget = THREE.MathUtils.clamp(-vx * 0.00024, -0.34, 0.34);
-    this.dragSwayYTarget = THREE.MathUtils.clamp(vy * 0.00014, -0.14, 0.14);
+    // Subtle, critically-damped inertia so the keyboard feels grounded without jittering.
+    this.dragSwayXTarget = THREE.MathUtils.clamp(-vx * 0.000045, -0.055, 0.055);
+    this.dragSwayYTarget = THREE.MathUtils.clamp(vy * 0.000025, -0.025, 0.025);
   }
 
   public update(dt: number): void {
-    const swayAccX = 115 * (this.dragSwayXTarget - this.dragSwayX) - 12 * this.dragSwayVelX;
-    const swayAccY = 115 * (this.dragSwayYTarget - this.dragSwayY) - 12 * this.dragSwayVelY;
+    const swayAccX = 90 * (this.dragSwayXTarget - this.dragSwayX) - 22 * this.dragSwayVelX;
+    const swayAccY = 90 * (this.dragSwayYTarget - this.dragSwayY) - 22 * this.dragSwayVelY;
     this.dragSwayVelX += swayAccX * dt;
     this.dragSwayVelY += swayAccY * dt;
     this.dragSwayX += this.dragSwayVelX * dt;
     this.dragSwayY += this.dragSwayVelY * dt;
-    this.dragSwayXTarget *= Math.exp(-10 * dt);
-    this.dragSwayYTarget *= Math.exp(-10 * dt);
+    this.dragSwayXTarget *= Math.exp(-12 * dt);
+    this.dragSwayYTarget *= Math.exp(-12 * dt);
 
-    this.root.position.set(this.dragSwayX * 0.65, Math.max(-0.08, this.dragSwayY * 0.35), 0);
+    this.root.position.set(this.dragSwayX * 0.5, Math.max(-0.025, this.dragSwayY * 0.35), 0);
     this.root.rotation.set(
-      THREE.MathUtils.clamp(this.dragSwayY * 0.32, -0.10, 0.10),
-      THREE.MathUtils.clamp(this.dragSwayX * 0.24, -0.14, 0.14),
-      THREE.MathUtils.clamp(-this.dragSwayX * 0.55, -0.22, 0.22)
+      THREE.MathUtils.clamp(this.dragSwayY * 0.14, -0.025, 0.025),
+      THREE.MathUtils.clamp(this.dragSwayX * 0.12, -0.03, 0.03),
+      THREE.MathUtils.clamp(-this.dragSwayX * 0.2, -0.03, 0.03)
     );
 
     const pal = this.activePalette;
@@ -854,7 +883,7 @@ export class KeyboardMouse3D {
     // 1. Animate sculpted PBT keycaps spring travel & gentle active glow
     const pressLerp = 1 - Math.exp(-34 * dt);
     const releaseLerp = 1 - Math.exp(-16 * dt);
-    const travel = this.layoutId === 'macbook' ? 0.014 : 0.036;
+    const travel = this.layoutId === 'macbook' ? 0.010 : 0.024;
 
     for (const k of this.keycaps.values()) {
       const rate = k.targetPress > k.press ? pressLerp : releaseLerp;
@@ -871,7 +900,7 @@ export class KeyboardMouse3D {
     this.mouseCurX += (this.mouseTargetX - this.mouseCurX) * mouseLerp;
     this.mouseCurZ += (this.mouseTargetZ - this.mouseCurZ) * mouseLerp;
     this.mouseMoveGroup.position.set(this.mouseCurX, 0, this.mouseCurZ);
-    this.mouseMoveGroup.rotation.y = -this.mouseCurX * 0.24;
+    this.mouseMoveGroup.rotation.y = 0;
 
     const btnLerp = 1 - Math.exp(-32 * dt);
     this.leftBtnPress += (this.leftBtnTarget - this.leftBtnPress) * btnLerp;

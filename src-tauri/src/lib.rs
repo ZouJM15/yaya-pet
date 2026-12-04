@@ -16,6 +16,34 @@ fn desktop_ready() -> bool {
     INPUT_READY.load(Ordering::Relaxed)
 }
 
+#[tauri::command]
+fn foreground_fullscreen(window: tauri::WebviewWindow) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible};
+
+        let foreground = unsafe { GetForegroundWindow() };
+        let own = match window.hwnd() { Ok(handle) => HWND(handle.0), Err(_) => return false };
+        if foreground.0.is_null() || foreground == own ||
+            !unsafe { IsWindowVisible(foreground) }.as_bool() || unsafe { IsIconic(foreground) }.as_bool() {
+            return false;
+        }
+        let Some(monitor) = window.current_monitor().ok().flatten() else { return false; };
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(foreground, &mut rect) }.is_err() { return false; }
+        let position = monitor.position();
+        let size = monitor.size();
+        let tolerance = 3;
+        (rect.left - position.x).abs() <= tolerance &&
+            (rect.top - position.y).abs() <= tolerance &&
+            (rect.right - position.x - size.width as i32).abs() <= tolerance &&
+            (rect.bottom - position.y - size.height as i32).abs() <= tolerance
+    }
+    #[cfg(not(windows))]
+    { let _ = window; false }
+}
+
 #[cfg(windows)]
 const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
@@ -80,6 +108,39 @@ fn set_window_bounds(window: tauri::WebviewWindow, x: i32, y: i32, width: u32, h
         window.set_position(tauri::PhysicalPosition::new(px, py)).map_err(|e| e.to_string())?;
         window.set_size(tauri::PhysicalSize::new(pw as u32, ph as u32)).map_err(|e| e.to_string())
     }
+}
+
+#[tauri::command]
+fn move_window_fast(window: tauri::WebviewWindow, x: i32, y: i32) -> Result<(), String> {
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let px = (x as f64 * scale).round() as i32;
+    let py = (y as f64 * scale).round() as i32;
+
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+        let hwnd = windows::Win32::Foundation::HWND(window.hwnd().map_err(|e| e.to_string())?.0);
+        unsafe { SetWindowPos(hwnd, None, px, py, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER) }
+            .map_err(|e| e.to_string())
+    }
+
+    #[cfg(not(windows))]
+    {
+        window.set_position(tauri::PhysicalPosition::new(px, py)).map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+fn reset_window_center(app: AppHandle) {
+    desktop::show(&app);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.center();
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 #[derive(Clone, Serialize)]
@@ -417,7 +478,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default()
             .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
             .build())
-        .invoke_handler(tauri::generate_handler![desktop_ready, autostart_enabled, set_autostart_enabled, set_window_bounds])
+        .invoke_handler(tauri::generate_handler![desktop_ready, foreground_fullscreen, autostart_enabled, set_autostart_enabled, set_window_bounds, move_window_fast, reset_window_center, quit_app])
         .setup(|app| {
             desktop::setup(app)?;
             let handle = app.handle().clone();

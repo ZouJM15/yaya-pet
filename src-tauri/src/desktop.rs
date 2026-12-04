@@ -101,10 +101,12 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             _ => {},
         });
         if let (Ok(pos), Ok(size), Ok(monitors)) = (window.outer_position(), window.outer_size(), window.available_monitors()) {
+            let cx = pos.x + size.width as i32 / 2;
+            let cy = pos.y + size.height as i32 / 2;
             let visible = monitors.iter().any(|m| {
                 let p = m.position(); let s = m.size();
-                pos.x + size.width as i32 > p.x + 80 && pos.y + size.height as i32 > p.y + 80
-                    && pos.x < p.x + s.width as i32 - 80 && pos.y < p.y + s.height as i32 - 80
+                cx >= p.x + 40 && cx <= p.x + s.width as i32 - 40
+                    && cy >= p.y + 40 && cy <= p.y + s.height as i32 - 40
             });
             if !visible { let _ = window.center(); }
         }

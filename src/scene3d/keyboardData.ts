@@ -163,7 +163,7 @@ function build65Layout(): KeyboardLayoutSpec {
     id: '65',
     name: '65% 紧凑',
     ...built,
-    unitSize: 0.212,
+    unitSize: 0.150,
   };
 }
 
@@ -296,7 +296,7 @@ function build98Layout(): KeyboardLayoutSpec {
     id: '98',
     name: '98 紧凑',
     ...built,
-    unitSize: 0.205,
+    unitSize: 0.134,
   };
 }
 
@@ -443,7 +443,7 @@ function build108Layout(): KeyboardLayoutSpec {
     id: '108',
     name: '108 全尺寸',
     ...built,
-    unitSize: 0.190,
+    unitSize: 0.122,
   };
 }
 
@@ -545,7 +545,7 @@ function buildMacBookLayout(): KeyboardLayoutSpec {
     id: 'macbook',
     name: 'MacBook',
     ...built,
-    unitSize: 0.222,
+    unitSize: 0.150,
     isMacBook: true,
   };
 }

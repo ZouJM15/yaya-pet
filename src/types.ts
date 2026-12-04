@@ -84,7 +84,7 @@ export type EdgeDockSide = 'none' | 'left' | 'right';
 
 export type BubbleTheme = 'light' | 'dark';
 
-export type ControlTabId = 'pet' | 'keyboard' | 'peck' | 'audio' | 'privacy' | 'interact';
+export type ControlTabId = 'appearance' | 'interact' | 'system';
 
 export interface KeyEventPayload {
   key: string;

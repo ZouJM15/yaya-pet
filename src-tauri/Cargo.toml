@@ -26,3 +26,10 @@ windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Accessib
 
 [patch.crates-io]
 rdev = { path = "vendor/rdev" }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "z"
+strip = true

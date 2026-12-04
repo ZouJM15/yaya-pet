@@ -30,6 +30,7 @@ export interface SceneCallbacks {
   onDemoKey?: () => void;
   onDemoMouseClick?: () => void;
   onPeripheralClick?: () => void;
+  onContextMenu?: (clientX: number, clientY: number) => void;
   onPeripheralDragStart?: (clientX: number, clientY: number) => void;
   onCharacterDragStart?: (clientX: number, clientY: number) => void;
   onEdgeDoubleClickReturn?: () => void;
@@ -113,10 +114,11 @@ function createSoftContactShadowTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.48);
-  grad.addColorStop(0.0, 'rgba(20, 24, 38, 0.34)');
-  grad.addColorStop(0.45, 'rgba(20, 24, 38, 0.14)');
-  grad.addColorStop(0.78, 'rgba(20, 24, 38, 0.03)');
-  grad.addColorStop(1.0, 'rgba(20, 24, 38, 0.0)');
+  // Warm, airy neutral shadow instead of the cold blue-black (keeps it soft & non-gloomy)
+  grad.addColorStop(0.0, 'rgba(96, 88, 76, 0.20)');
+  grad.addColorStop(0.45, 'rgba(96, 88, 76, 0.09)');
+  grad.addColorStop(0.78, 'rgba(96, 88, 76, 0.02)');
+  grad.addColorStop(1.0, 'rgba(96, 88, 76, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(canvas);
@@ -168,11 +170,14 @@ export class MephistoScene3D {
   private peckMode: PeckMode = 'nearby';
   private customPeckKeys: string[] = ['Space', 'Enter', 'Backspace'];
   private autoDemo = false;
+  private lightweightMode = false;
 
   // Smart handoff: while mouse was active in last 1.5s, mouse-side wing stays on mouse!
   private mouseActiveTimer = 0;
   private lastMouseNx = 0;
   private lastMouseNy = 0;
+  private lastMouseSweepAt = 0;
+  private lastSparkleAt = 0;
   private activeMouseClick: 'none' | 'left' | 'right' = 'none';
   private pressedKeys = new Set<string>();
   private lastRepeatedStrokeAt = new Map<string, number>();
@@ -192,6 +197,7 @@ export class MephistoScene3D {
   private userHasOrbited = false;
   private readonly idealCamPos = new THREE.Vector3(0.0, 3.2, 5.4);
   private readonly idealCamTarget = new THREE.Vector3(0.0, 0.78, 0.04);
+  private eyeGazeMode: 'screen' | 'direct' = 'screen';
 
   // Raycasting for petting, single-click sparkle, and double-click caw
   private readonly raycaster = new THREE.Raycaster();
@@ -210,6 +216,8 @@ export class MephistoScene3D {
   private heldPointer: number | null = null;
   private suppressClickUntil = 0;
   private edgeDock: EdgeDockSide = 'none';
+  private edgePreview: EdgeDockSide = 'none';
+  private edgePreviewBlend = 0;
   private edgePullProgress = 0;
   private edgeKeyboardOffsetX = 0;
   private readonly tmpBox = new THREE.Box3();
@@ -219,6 +227,7 @@ export class MephistoScene3D {
   private windowDragStartX = 0;
   private windowDragStartY = 0;
   private windowDragMode: 'none' | 'peripheral' = 'none';
+  private peripheralPressedKey: string | null = null;
   private isEdgePulling = false;
   private edgePullTimer: number | null = null;
   private edgePullPointer: number | null = null;
@@ -230,7 +239,12 @@ export class MephistoScene3D {
   private dragLast = new THREE.Vector2();
   private dragDirection = new THREE.Vector2();
   private dragLastTime = 0;
+  private dragStrokePixels = 0;
+  private dragShakeTurns: number[] = [];
+  private dragShakeLastAt = 0;
   private mouseWorkTimer: number | null = null;
+  private lastLocalMouseNx = 0;
+  private lastLocalMouseNy = 0;
   private lastPetAt = 0;
   private readonly interactionEvents = new AbortController();
 
@@ -251,6 +265,8 @@ export class MephistoScene3D {
   private readonly moodSprites: MoodSpriteParticle[] = [];
 
   private rafId: number | null = null;
+  private idleTimerId: number | null = null;
+  private tickFn: ((nowMs: number) => void) | null = null;
   private lastFrameMs = performance.now();
   private disposed = false;
   private paused = false;
@@ -275,13 +291,13 @@ export class MephistoScene3D {
       preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Neutral (Khronos PBR Neutral) keeps keycap whites & ruby faithful while rolling off highlights
     this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 0.90;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.className = 'mephisto-3d-canvas';
     container.appendChild(this.renderer.domElement);
@@ -291,7 +307,7 @@ export class MephistoScene3D {
     this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     this.scene.environment = this.envTexture;
-    this.scene.environmentIntensity = 0.55;
+    this.scene.environmentIntensity = 0.38;
 
     // 360° smooth orbit controls
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -300,6 +316,7 @@ export class MephistoScene3D {
     this.controls.dampingFactor = 0.075;
     this.controls.enablePan = false;
     this.controls.enableZoom = false;
+    this.controls.enableRotate = false;
     this.controls.minDistance = 2.4;
     this.controls.maxDistance = 9.5;
     this.controls.minPolarAngle = 0.2;
@@ -307,8 +324,8 @@ export class MephistoScene3D {
     this.controls.autoRotateSpeed = 2.6;
     this.controls.mouseButtons = {
       LEFT: null as unknown as THREE.MOUSE,
-      MIDDLE: THREE.MOUSE.DOLLY,
-      RIGHT: THREE.MOUSE.ROTATE,
+      MIDDLE: null as unknown as THREE.MOUSE,
+      RIGHT: null as unknown as THREE.MOUSE,
     };
     this.controls.update();
 
@@ -317,12 +334,12 @@ export class MephistoScene3D {
       this.userHasOrbited = true;
     });
 
-    // Directional studio lighting: low ambient + strong key so forms get a clear lit / shadow side,
-    // plus a cool back rim that traces the dark velvet silhouette (kurocat look)
-    this.hemiLight = new THREE.HemisphereLight(0xf4f6ff, 0x9a9eab, 0.55);
+    // Directional studio lighting: low ambient + balanced key so forms get a clear lit / shadow side
+    // without blowing out white keycaps, plus a subtle back rim for dark velvet silhouettes
+    this.hemiLight = new THREE.HemisphereLight(0xfaf6f0, 0x7d808c, 0.45);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfffaf2, 2.1);
+    this.keyLight = new THREE.DirectionalLight(0xfff8ee, 1.75);
     this.keyLight.position.set(2.4, 6.8, 3.6);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(2048, 2048);
@@ -342,12 +359,12 @@ export class MephistoScene3D {
     fillLight.position.set(-4.0, 2.4, 2.6);
     this.scene.add(fillLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xdfe6ff, 1.6);
+    this.rimLight = new THREE.DirectionalLight(0xe6ebf7, 1.25);
     this.rimLight.position.set(-1.8, 3.2, -4.6);
     this.scene.add(this.rimLight);
 
     // Ultra-soft directional shadow plane + feathered ground Ambient Occlusion contact shadows
-    this.shadowMat = new THREE.ShadowMaterial({ opacity: 0.085 });
+    this.shadowMat = new THREE.ShadowMaterial({ opacity: 0.05 });
     this.shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), this.shadowMat);
     this.shadowPlane.rotation.x = -Math.PI * 0.5;
     this.shadowPlane.position.y = 0;
@@ -358,7 +375,7 @@ export class MephistoScene3D {
       map: createSoftContactShadowTexture(),
       transparent: true,
       depthWrite: false,
-      opacity: 0.68,
+      opacity: 0.42,
     });
     const crowAo = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 2.05), this.contactShadowMat);
     crowAo.rotation.x = -Math.PI * 0.5;
@@ -409,7 +426,12 @@ export class MephistoScene3D {
     const dom = this.renderer.domElement;
     const signal = this.interactionEvents.signal;
 
-    dom.addEventListener('contextmenu', e => e.preventDefault(), { signal });
+    dom.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (this.edgeDock !== 'none' || this.hitsDesktopContent(e.clientX, e.clientY)) {
+        this.callbacks.onContextMenu?.(e.clientX, e.clientY);
+      }
+    }, { signal });
 
     dom.addEventListener('pointerdown', e => {
       if (e.button !== 0 || e.altKey || this.paused) return;
@@ -438,6 +460,7 @@ export class MephistoScene3D {
       // Keyboard / mouse area: quick click reveals gear icon; long-press / drag moves window!
       if (!this.hitsCharacter(e.clientX, e.clientY)) {
         if (this.hitsPeripherals(e.clientX, e.clientY)) {
+          this.peripheralPressedKey = this.keyAtPointer(e.clientX, e.clientY);
           this.controls.enabled = false;
           this.isPointerDown = true;
           this.pointerDragged = false;
@@ -465,7 +488,7 @@ export class MephistoScene3D {
       dom.setPointerCapture(e.pointerId);
       this.dragLast.set(e.clientX, e.clientY);
       this.dragLastTime = performance.now();
-      this.dragDirection.set(0, 0);
+      this.resetDragShake();
       this.longPressTimer = window.setTimeout(() => {
         this.longPressTimer = null;
         this.beginCharacterGrab(e.clientX, e.clientY);
@@ -530,14 +553,7 @@ export class MephistoScene3D {
       const now = performance.now();
       const dtDrag = Math.max(0.008, (now - this.dragLastTime) / 1000);
       const delta = new THREE.Vector2(e.clientX, e.clientY).sub(this.dragLast);
-      const speed = delta.length() / dtDrag;
-      const reversed = this.dragDirection.lengthSq() > 0 && this.dragDirection.dot(delta) < -delta.length() * 0.25;
-      if (speed > 240 && delta.length() > 4 && !this.behavior.stunned) {
-        const effort = Math.min(0.22, delta.length() / 260 * Math.min(speed / 650, 1.2) * (reversed ? 1.6 : 0.35));
-        this.behavior.shake(effort);
-        if (reversed || this.behavior.stunned) this.spawnFeathers(2);
-      }
-      if (delta.length() > 3) this.dragDirection.copy(delta).normalize();
+      this.recordDragShake(delta, dtDrag, now);
       this.dragLast.set(e.clientX, e.clientY);
       this.dragLastTime = now;
       this.peripherals.setDragSway(delta.x / dtDrag, delta.y / dtDrag);
@@ -588,9 +604,16 @@ export class MephistoScene3D {
         const moved = ev
           ? Math.hypot(ev.clientX - this.windowDragStartX, ev.clientY - this.windowDragStartY)
           : 0;
+        const keyCode = ev && this.peripheralPressedKey === this.keyAtPointer(ev.clientX, ev.clientY)
+          ? this.peripheralPressedKey : null;
         this.clearWindowDragState();
         if (moved <= 7) {
-          this.callbacks.onPeripheralClick?.();
+          if (keyCode && !this.privacyMode) {
+            this.handleKey(keyCode, true);
+            window.setTimeout(() => this.handleKey(keyCode, false), 140);
+          } else {
+            this.callbacks.onPeripheralClick?.();
+          }
         }
       } else {
         this.clearWindowDragState();
@@ -641,7 +664,7 @@ export class MephistoScene3D {
 
       this.raycaster.setFromCamera(this.pointerNdc, this.camera);
       const hits = this.raycaster.intersectObject(this.character.headHitMesh, false);
-      if (hits.length > 0 && !this.privacyMode && this.behavior.state !== 'waking' && this.behavior.state !== 'sing') {
+      if (hits.length > 0 && hits[0].point.y >= 0.80 && !this.privacyMode && this.behavior.state !== 'waking' && this.behavior.state !== 'sing') {
         const moveDist = Math.hypot(
           e.clientX - this.lastPetPointerX,
           e.clientY - this.lastPetPointerY
@@ -702,6 +725,8 @@ export class MephistoScene3D {
       }
       if (this.hitsCharacter(e.clientX, e.clientY)) {
         this.triggerCaw();
+      } else if (this.hitsPeripherals(e.clientX, e.clientY)) {
+        return;
       } else {
         this.resetCamera();
       }
@@ -733,6 +758,15 @@ export class MephistoScene3D {
       for (let obj: THREE.Object3D | null = hit.object; obj; obj = obj.parent) if (!obj.visible) return false;
       return true;
     });
+  }
+
+  private keyAtPointer(clientX: number, clientY: number): string | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    this.pointerNdc.set((clientX - rect.left) / Math.max(1, rect.width) * 2 - 1,
+      -(clientY - rect.top) / Math.max(1, rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    return this.peripherals.getKeyCodeAtRay(this.raycaster);
   }
 
   public hitsDesktopContent(clientX: number, clientY: number): boolean {
@@ -777,15 +811,26 @@ export class MephistoScene3D {
     this.handleResize();
   }
 
+  public setEdgeDockPreview(side: EdgeDockSide): void {
+    if (this.edgeDock !== 'none' || this.edgePreview === side) return;
+    this.edgePreview = side;
+    this.character.setEdgeDock(side);
+    this.activeUntilMs = performance.now() + 900;
+    this.wakeRenderLoop();
+  }
+
   public setEdgeDock(dock: EdgeDockSide): void {
     if (this.edgeDock === dock) return;
     this.edgeDock = dock;
+    this.edgePreview = 'none';
+    this.edgePreviewBlend = 0;
     const docked = dock !== 'none';
     this.edgePullProgress = docked ? 0 : 1;
     this.behavior.setEdgeDocked(docked);
     this.character.setEdgeDock(dock);
+    if (docked) this.character.setGrabOffset(0, 0, 0, false);
     this.peripherals.root.visible = !docked;
-    this.shadowPlane.visible = !docked;
+    this.shadowPlane.visible = !docked && !this.lightweightMode;
     this.contactShadowGroup.visible = !docked;
     this.releaseInput();
     if (this.behavior.held) {
@@ -796,6 +841,7 @@ export class MephistoScene3D {
     this.userHasOrbited = false;
     this.resettingCamera = true;
     this.activeUntilMs = performance.now() + 900;
+    this.wakeRenderLoop();
     this.handleResize();
   }
 
@@ -808,6 +854,7 @@ export class MephistoScene3D {
     this.cancelSingleClick();
     this.suppressClickUntil = performance.now() + 700;
     this.pointerDragged = true;
+    this.resetDragShake();
     this.character.setBodyScoot(0);
     this.syncBehavior();
     if (this.callbacks.onCharacterDragStart) {
@@ -824,6 +871,50 @@ export class MephistoScene3D {
 
   public setExternalDragActive(active: boolean): void {
     this.externalCharDrag = active;
+    if (!active) this.resetDragShake();
+  }
+
+  private resetDragShake(): void {
+    this.dragDirection.set(0, 0);
+    this.dragStrokePixels = 0;
+    this.dragShakeTurns = [];
+    this.dragShakeLastAt = 0;
+  }
+
+  private recordDragShake(delta: THREE.Vector2, dt: number, now: number): void {
+    const distance = delta.length();
+    if (now - this.dragShakeLastAt > 700) {
+      this.dragDirection.set(0, 0);
+      this.dragStrokePixels = 0;
+      this.dragShakeTurns = [];
+    }
+    this.dragShakeLastAt = now;
+    if (distance < 3) return;
+
+    const direction = delta.clone().divideScalar(distance);
+    if (this.dragDirection.lengthSq() === 0) {
+      this.dragDirection.copy(direction);
+      this.dragStrokePixels = distance;
+      return;
+    }
+
+    const alignment = this.dragDirection.dot(direction);
+    if (alignment < -0.55 && this.dragStrokePixels >= 24 && distance >= 6 && distance / dt >= 280) {
+      this.dragShakeTurns = this.dragShakeTurns.filter(turnAt => now - turnAt <= 2400);
+      if (this.dragShakeTurns.length === 0 || now - this.dragShakeTurns[this.dragShakeTurns.length - 1] >= 90) {
+        this.dragShakeTurns.push(now);
+      }
+      this.dragDirection.copy(direction);
+      this.dragStrokePixels = distance;
+      if (this.dragShakeTurns.length >= 3 && !this.behavior.stunned) {
+        this.behavior.shake(1);
+        this.spawnFeathers(2);
+        this.dragShakeTurns = [];
+      }
+    } else if (alignment > 0.2) {
+      this.dragDirection.lerp(direction, 0.25).normalize();
+      this.dragStrokePixels += distance;
+    }
   }
 
   public applyExternalCharacterDrag(dx: number, dy: number, dt: number): void {
@@ -831,17 +922,12 @@ export class MephistoScene3D {
     const safeDt = Math.max(0.008, dt);
     const vx = dx / safeDt;
     const vy = dy / safeDt;
-    const speed = Math.hypot(vx, vy);
     const delta = new THREE.Vector2(dx, dy);
-    const reversed = this.dragDirection.lengthSq() > 0 && delta.length() > 3 && this.dragDirection.dot(delta) < -delta.length() * 0.25;
-    if (speed > 260 && delta.length() > 4 && !this.behavior.stunned) {
-      const effort = Math.min(0.22, delta.length() / 240 * Math.min(speed / 620, 1.25) * (reversed ? 1.65 : 0.35));
-      this.behavior.shake(effort);
-      if (reversed || this.behavior.stunned) this.spawnFeathers(2);
-    }
-    if (delta.length() > 3) this.dragDirection.copy(delta).normalize();
+    this.recordDragShake(delta, safeDt, performance.now());
     this.peripherals.setDragSway(vx, vy);
-    this.character.setGrabOffset(0, 0, dx * 0.015, this.behavior.stunned);
+    this.character.setGrabOffset(0, 0, THREE.MathUtils.clamp(vx * 0.00022, -0.22, 0.22), this.behavior.stunned);
+    this.activeUntilMs = performance.now() + 900;
+    this.wakeRenderLoop();
     this.syncBehavior();
   }
 
@@ -887,6 +973,7 @@ export class MephistoScene3D {
     }
     this.windowDragPointer = null;
     this.windowDragMode = 'none';
+    this.peripheralPressedKey = null;
   }
 
   private triggerWindowDrag(clientX: number, clientY: number): void {
@@ -963,6 +1050,7 @@ export class MephistoScene3D {
     this.syncBehavior();
     this.character.triggerCaw(0.75);
     this.activeUntilMs = performance.now() + 900;
+    this.wakeRenderLoop();
     this.spawnFeathers(6);
     const quote = customText ?? CAW_QUOTES[Math.floor(Math.random() * CAW_QUOTES.length)];
     this.callbacks.onSpeak?.(quote, durationMs);
@@ -974,8 +1062,10 @@ export class MephistoScene3D {
     this.behavior.touch();
     this.syncBehavior();
     this.character.addPettingEnergy(1.1);
+    this.character.triggerStarryEyes(1.5);
     this.callbacks.onPet?.();
     this.activeUntilMs = performance.now() + 900;
+    this.wakeRenderLoop();
     this.character.triggerBounce(1.8);
     this.spawnMoodSprite();
     this.spawnMoodSprite();
@@ -991,12 +1081,18 @@ export class MephistoScene3D {
     const tanHalfV = Math.tan(vFovRad * 0.5);
     const tanHalfH = tanHalfV * aspect;
 
-    // Compact desktop pet size with plenty of headroom so lifted tuft and feathers never clip.
-    const desiredHalfW = span.width * 0.54 + 0.30;
-    const desiredHalfH = 2.02;
+    // KuroCat keeps the animal at one world scale and widens the camera per
+    // layout. Convert its 22-degree camera distances to this 34-degree lens.
+    const layout = this.peripherals.getLayout();
+    const baseDist = layout === '108' ? 9.7 : layout === '98' ? 8.95 : 8.1;
+    const refHalfW = layout === '108' ? 1.98 : layout === '98' ? 1.79 : 1.56;
+    const referenceFovScale = Math.tan(THREE.MathUtils.degToRad(11)) / tanHalfV;
+    const desiredHalfW = Math.max(refHalfW, span.width * 0.5 + 0.14);
+    const desiredHalfH = 1.44;
     const distForW = desiredHalfW / tanHalfH;
     const distForH = desiredHalfH / tanHalfV;
-    const dist = Math.max(6.35, distForW + 0.25, distForH + 0.16);
+    // Overall size is controlled by the viewport/window, preserving this framing.
+    const dist = Math.max(baseDist * referenceFovScale, distForW, distForH);
     const zDistToBird = DEFAULT_CAM_TARGET_BASE.z + DEFAULT_CAM_DIR.z * dist - MEPHISTO_REST_Z;
     return { dist, zDistToBird, centerX: span.centerX * 0.52 };
   }
@@ -1010,7 +1106,9 @@ export class MephistoScene3D {
       const dist = normal.zDistToBird; // Exact 1:1 Z distance to Mephisto so edge size equals typing size!
       const halfW = dist * tanHalfH;
       const edgeSign = this.edgeDock === 'left' ? -1 : 1;
-      this.idealCamTarget.set(-edgeSign * (halfW + 0.86), 1.02, MEPHISTO_REST_Z);
+      // Tuck the body further off-screen so only the head, ruff & gripping hands peek out (KuroCat-style),
+      // and lower the vertical target so the rolled body's underside is fully visible instead of clipped.
+      this.idealCamTarget.set(-edgeSign * (halfW + 1.30), 0.72, MEPHISTO_REST_Z);
       this.idealCamPos.set(
         this.idealCamTarget.x,
         this.idealCamTarget.y + 0.10,
@@ -1021,7 +1119,7 @@ export class MephistoScene3D {
 
     this.idealCamTarget.set(
       normal.centerX,
-      1.02,
+      1.05,
       DEFAULT_CAM_TARGET_BASE.z
     );
     this.idealCamPos
@@ -1033,6 +1131,15 @@ export class MephistoScene3D {
     this.userHasOrbited = false;
     this.computeIdealCamera();
     this.resettingCamera = true;
+  }
+
+  public setEyeGazeMode(mode: 'screen' | 'direct'): void {
+    this.eyeGazeMode = mode;
+    if (!this.privacyMode) {
+      const gx = mode === 'direct' ? this.lastLocalMouseNx : this.lastMouseNx;
+      const gy = mode === 'direct' ? this.lastLocalMouseNy : this.lastMouseNy;
+      this.character.setGazeTarget(gx, gy);
+    }
   }
 
   public setPaused(paused: boolean): void {
@@ -1058,6 +1165,25 @@ export class MephistoScene3D {
     this.applyCanvasAppearance();
   }
 
+  private getTargetPixelRatio(): number {
+    return this.lightweightMode ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 2);
+  }
+
+  public setLightweightMode(enabled: boolean): void {
+    if (this.lightweightMode === enabled) return;
+    this.lightweightMode = enabled;
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    this.handleResize();
+    this.renderer.shadowMap.enabled = !enabled;
+    this.shadowPlane.visible = !enabled;
+    if (enabled) {
+      this.keyLight.shadow.map?.dispose();
+      this.keyLight.shadow.map = null;
+    } else {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
   public setTransparentMode(transparent: boolean): void {
     this.transparentMode = transparent;
     this.applyCanvasAppearance();
@@ -1066,18 +1192,18 @@ export class MephistoScene3D {
   private applyCanvasAppearance(): void {
     this.renderer.setClearColor(0x000000, 0);
     if (this.transparentMode) {
-      this.shadowMat.opacity = 0.12;
-      this.contactShadowMat.opacity = 0.55;
+      this.shadowMat.opacity = 0.07;
+      this.contactShadowMat.opacity = 0.34;
       this.hemiLight.intensity = 0.6;
       this.rimLight.intensity = 1.6;
     } else if (this.canvasTheme === 'light') {
-      this.shadowMat.opacity = 0.12;
-      this.contactShadowMat.opacity = 0.66;
+      this.shadowMat.opacity = 0.07;
+      this.contactShadowMat.opacity = 0.40;
       this.hemiLight.intensity = 0.55;
       this.rimLight.intensity = 1.6;
     } else {
-      this.shadowMat.opacity = 0.24;
-      this.contactShadowMat.opacity = 0.82;
+      this.shadowMat.opacity = 0.14;
+      this.contactShadowMat.opacity = 0.52;
       this.hemiLight.intensity = 0.6;
       this.rimLight.intensity = 2.2;
     }
@@ -1413,6 +1539,10 @@ export class MephistoScene3D {
     if (!wasHeld) this.keyTimestamps.push(now);
     const apm = this.computeAPM(now);
     this.callbacks.onStats?.(this.totalKeys, apm);
+    if (!this.privacyMode && apm >= 160 && this.behavior.state !== 'angry' && now - this.lastSparkleAt > 5000) {
+      this.lastSparkleAt = now;
+      this.character.triggerStarryEyes(1.6);
+    }
     const furiousKeys = this.keyTimestamps.filter(t => now - t <= 1700);
     if (this.behavior.state !== 'angry' && furiousKeys.length >= 15) {
       this.behavior.anger();
@@ -1493,20 +1623,44 @@ export class MephistoScene3D {
     if (this.behavior.state === 'angry') this.character.triggerBounce(1.4);
   }
 
-  public handleMouseMove(nx: number, ny: number): void {
+  public handleMouseMove(nx: number, ny: number, localNx = nx, localNy = ny): void {
     if (this.paused) return;
-    if (Math.abs(nx - this.lastMouseNx) < 0.0005 && Math.abs(ny - this.lastMouseNy) < 0.0005) {
+    if (Math.abs(nx - this.lastMouseNx) < 0.0005 && Math.abs(ny - this.lastMouseNy) < 0.0005 &&
+        Math.abs(localNx - this.lastLocalMouseNx) < 0.0005 && Math.abs(localNy - this.lastLocalMouseNy) < 0.0005) {
       return;
     }
+    const prevNx = this.lastMouseNx;
+    const prevNy = this.lastMouseNy;
     this.lastMouseNx = nx;
     this.lastMouseNy = ny;
+    this.lastLocalMouseNx = localNx;
+    this.lastLocalMouseNy = localNy;
+    const nowMs = Date.now();
+    const sweepDist = Math.hypot(nx - prevNx, ny - prevNy);
+    if (
+      !this.privacyMode &&
+      this.edgeDock === 'none' &&
+      this.behavior.state !== 'angry' &&
+      this.behavior.state !== 'sleep' &&
+      this.behavior.state !== 'dizzy' &&
+      sweepDist > 0.35 &&
+      nowMs - this.lastMouseSweepAt < 140 &&
+      nowMs - this.lastSparkleAt > 4500
+    ) {
+      this.lastSparkleAt = nowMs;
+      this.character.triggerStarryEyes(1.8);
+    }
+    this.lastMouseSweepAt = nowMs;
+
+    const gazeNx = this.eyeGazeMode === 'direct' ? localNx : Math.tanh(nx * 0.95);
+    const gazeNy = this.eyeGazeMode === 'direct' ? localNy : Math.tanh(ny * 0.82);
 
     if (this.edgeDock !== 'none') {
       if (!this.privacyMode) {
-        const gazeX = this.edgeDock === 'left'
+        const gazeX = this.eyeGazeMode === 'direct' ? gazeNx : this.edgeDock === 'left'
           ? THREE.MathUtils.clamp((nx + 0.85) * 0.56, -0.35, 1.0)
           : THREE.MathUtils.clamp((nx - 0.85) * 0.56, -1.0, 0.35);
-        this.character.setGazeTarget(gazeX, ny);
+        this.character.setGazeTarget(gazeX, gazeNy);
       }
       return;
     }
@@ -1526,7 +1680,7 @@ export class MephistoScene3D {
     }, 120);
 
     if (!this.privacyMode) {
-      this.character.setGazeTarget(nx, ny);
+      this.character.setGazeTarget(gazeNx, gazeNy);
       this.peripherals.setMouseNormalized(nx, ny);
       this.mouseActiveTimer = 1.5;
     }
@@ -1783,7 +1937,6 @@ export class MephistoScene3D {
         if (this.mouseActiveTimer > 0 && side === mouseSide) {
           st.mode = 'mouse';
           this.peripherals.getMouseDomeWorldPoint(this.activeMouseClick, st.targetTip);
-          st.targetTip.y += 0.024;
         } else if (st.holdTimer <= 0 && this.pressedKeys.size === 0) {
           st.mode = 'rest';
           this.character.getRestWingTipWorld(side, st.targetTip);
@@ -1833,8 +1986,8 @@ export class MephistoScene3D {
     ) {
       this.character.setBodyScoot(0);
     } else if (this.mouseActiveTimer > 0 && this.pressedKeys.size === 0) {
-      const mPos = this.peripherals.getMouseDomeWorldPoint('none', this.tmpVec);
-      this.character.setBodyScoot(mPos.x * 0.85);
+      // Reach with the mouse-side wing while the body stays planted.
+      this.character.setBodyScoot(0);
     }
   }
 
@@ -1941,18 +2094,58 @@ export class MephistoScene3D {
     }
   }
 
+  private wakeRenderLoop(): void {
+    if (this.disposed || this.idleTimerId === null || !this.tickFn) return;
+    window.clearTimeout(this.idleTimerId);
+    this.idleTimerId = null;
+    if (this.rafId === null) {
+      this.rafId = requestAnimationFrame(this.tickFn);
+    }
+  }
+
   private startLoop(): void {
     const tick = (nowMs: number) => {
       if (this.disposed) return;
-      this.rafId = requestAnimationFrame(tick);
+      this.rafId = null;
 
-      // Allow a small timing tolerance so a 60 Hz display does not skip every other frame.
-      const smoothMotion = this.edgeDock !== 'none' || this.resettingCamera || nowMs < this.activeUntilMs;
-      if (nowMs - this.lastFrameMs < 1000 / (smoothMotion ? 60 : 30) - (smoothMotion ? 3 : 1)) return;
+      const state = this.behavior.state;
+      const smoothMotion =
+        this.edgeDock !== 'none' ||
+        this.edgePreview !== 'none' ||
+        this.edgePreviewBlend > 0.01 ||
+        this.resettingCamera ||
+        this.isPointerDown ||
+        this.feathers.length > 0 ||
+        this.moodSprites.length > 0 ||
+        state === 'sing' ||
+        state === 'angry' ||
+        state === 'happy' ||
+        state === 'dizzy' ||
+        nowMs < this.activeUntilMs;
+
+      // Active / interacting: always run at smooth 60 FPS even in lightweight mode.
+      // Only throttle down via setTimeout when truly idle or sleeping.
+      const targetFps = smoothMotion
+        ? 60
+        : this.lightweightMode
+          ? (state === 'sleep' ? 4 : 18)
+          : 30;
+
+      if (smoothMotion || !this.lightweightMode) {
+        const toleranceMs = targetFps >= 60 ? 3 : 1;
+        if (nowMs - this.lastFrameMs < 1000 / targetFps - toleranceMs) {
+          this.rafId = requestAnimationFrame(tick);
+          return;
+        }
+      }
+
       const dt = Math.min(0.1, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
       this.lastFrameMs = nowMs;
 
-      if (this.paused || document.hidden) return;
+      if (this.paused || document.hidden) {
+        this.rafId = requestAnimationFrame(tick);
+        return;
+      }
 
       this.behavior.update(dt);
       this.syncBehavior();
@@ -1963,10 +2156,14 @@ export class MephistoScene3D {
       this.updateAutoDemo(dt);
       this.peripherals.update(dt);
       this.character.update(dt);
+      this.edgePreviewBlend += ((this.edgePreview !== 'none' ? 1 : 0) - this.edgePreviewBlend) * (1 - Math.exp(-14 * dt));
+      if (this.edgePreview === 'none' && this.edgePreviewBlend < 0.004) this.edgePreviewBlend = 0;
       const keyboardReveal = this.edgeDock === 'none'
-        ? 1
+        ? 1 - this.edgePreviewBlend
         : THREE.MathUtils.smoothstep(this.edgePullProgress, 0.65, 1);
-      const keyboardOffsetTarget = this.edgeDock === 'none' ? 0 : this.character.getCurrentWorldX() * keyboardReveal;
+      const keyboardOffsetTarget = this.edgeDock === 'none'
+        ? (this.edgePreview === 'none' ? 0 : this.character.getCurrentWorldX() * this.edgePreviewBlend)
+        : this.character.getCurrentWorldX() * keyboardReveal;
       this.edgeKeyboardOffsetX += (keyboardOffsetTarget - this.edgeKeyboardOffsetX) * (1 - Math.exp(-18 * dt));
       this.peripherals.root.visible = keyboardReveal > 0.01;
       this.peripherals.root.position.x += this.edgeKeyboardOffsetX;
@@ -1996,8 +2193,21 @@ export class MephistoScene3D {
       this.controls.update();
       this.fitPullingKeyboardInView();
       this.renderer.render(this.scene, this.camera);
+
+      if (this.lightweightMode && !smoothMotion) {
+        const sleepMs = Math.max(16, Math.round(1000 / targetFps));
+        this.idleTimerId = window.setTimeout(() => {
+          this.idleTimerId = null;
+          if (!this.disposed && this.rafId === null) {
+            this.rafId = requestAnimationFrame(tick);
+          }
+        }, sleepMs);
+      } else {
+        this.rafId = requestAnimationFrame(tick);
+      }
     };
 
+    this.tickFn = tick;
     this.rafId = requestAnimationFrame(tick);
   }
 
@@ -2010,6 +2220,8 @@ export class MephistoScene3D {
     if (this.longPressTimer !== null) window.clearTimeout(this.longPressTimer);
     if (this.mouseWorkTimer !== null) window.clearTimeout(this.mouseWorkTimer);
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    if (this.idleTimerId !== null) window.clearTimeout(this.idleTimerId);
+    this.idleTimerId = null;
     if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
     this.resizeObserver.disconnect();
     this.contactShadowMat.map?.dispose();

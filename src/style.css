@@ -61,8 +61,8 @@ body.tauri-mode #app {
 body.tauri-mode .pet-workspace {
   position: relative;
   display: block;
-  width: 1160px;
-  height: 448px;
+  width: var(--desktop-width, 1160px);
+  height: var(--desktop-height, 448px);
 }
 
 body.tauri-mode .pet-stage {
@@ -102,46 +102,9 @@ body.tauri-mode .pet-stage {
   outline: none;
 }
 
-/* Floating Gear Button */
+/* Floating Gear Button hidden: right-click toggles the KuroCat-style settings menu */
 .pet-gear-btn {
-  position: absolute;
-  z-index: 35;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  white-space: nowrap;
-  flex-shrink: 0;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(24, 24, 34, 0.86);
-  color: #f6f4fb;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transform: translate(-50%, -50%) scale(0.88);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.2s var(--spring), background 0.16s ease, border-color 0.16s ease;
-}
-
-.pet-gear-btn.visible {
-  opacity: 0.94;
-  pointer-events: auto;
-  transform: translate(-50%, -50%) scale(1);
-}
-
-.pet-gear-btn.visible:hover,
-.pet-gear-btn.active {
-  opacity: 1;
-  background: rgba(217, 38, 56, 0.9);
-  border-color: rgba(255, 136, 150, 0.68);
-  color: #ffffff;
-  transform: translate(-50%, -50%) scale(1.06);
+  display: none !important;
 }
 
 /* ===================== FLOATING KEY BUBBLES & SPEECH ===================== */
@@ -258,7 +221,7 @@ body.tauri-mode .settings-popover {
 }
 
 body.tauri-mode .popover-left .settings-popover { left: 0; }
-body.tauri-mode .popover-right .settings-popover { left: 760px; }
+body.tauri-mode .popover-right .settings-popover { left: calc(400px + var(--pet-width, 360px)); }
 
 .settings-popover.collapsed {
   visibility: hidden;
@@ -811,6 +774,574 @@ body.tauri-mode .popover-right .settings-popover { left: 760px; }
   font-size: 10.5px;
   color: rgba(162, 158, 178, 0.72);
   white-space: nowrap;
+}
+
+/* ==================== KuroCat Scheme-A 3-Tab Floating Menu ==================== */
+.settings-popover.kuro-menu {
+  width: 306px;
+  height: 440px;
+  flex: 0 0 306px;
+  padding: 9px;
+  background: rgba(20, 22, 27, 0.965);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 14px;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+body.tauri-mode .popover-left .settings-popover.kuro-menu {
+  left: 88px;
+  top: 4px;
+}
+
+body.tauri-mode .popover-right .settings-popover.kuro-menu {
+  left: calc(406px + var(--pet-width, 360px));
+  top: 4px;
+}
+
+.kuro-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 1px 2px 6px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  cursor: move;
+  flex-shrink: 0;
+}
+
+.kuro-header-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f2efe9;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kuro-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.kuro-icon-btn {
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(224, 226, 234, 0.76);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.kuro-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+}
+
+.kuro-icon-btn.active {
+  background: rgba(176, 35, 52, 0.28);
+  border-color: rgba(224, 68, 86, 0.55);
+  color: #ff8e9c;
+}
+
+.kuro-icon-btn .icon-vol-muted {
+  display: none;
+}
+
+.kuro-icon-btn.is-muted {
+  background: rgba(176, 35, 52, 0.24);
+  border-color: rgba(224, 68, 86, 0.45);
+  color: #ff8292;
+}
+
+.kuro-icon-btn.is-muted .icon-vol-on {
+  display: none;
+}
+
+.kuro-icon-btn.is-muted .icon-vol-muted {
+  display: block;
+}
+
+.kuro-icon-btn.close:hover {
+  background: #b02334;
+  color: #ffffff;
+}
+
+.kuro-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  background: rgba(10, 11, 15, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+
+.kuro-tab {
+  height: 26px;
+  border: none;
+  border-radius: 6.5px;
+  background: transparent;
+  color: #9aa2b1;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: all 0.14s ease;
+}
+
+.kuro-tab:hover {
+  color: #eef0f5;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.kuro-tab.active {
+  background: #b02334;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(176, 35, 52, 0.38);
+}
+
+.kuro-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  display: flex;
+  flex-direction: column;
+}
+
+.kuro-body::-webkit-scrollbar {
+  width: 4px;
+}
+
+.kuro-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+}
+
+.kuro-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 5.5px;
+}
+
+.kuro-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5.5px;
+  padding: 7px 9.5px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.036);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+}
+
+.kuro-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kuro-collapse-head {
+  width: calc(100% + 6px);
+  margin: -2px -3px;
+  padding: 2px 3px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.kuro-card-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kuro-card-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #9da4b3;
+  letter-spacing: 0.25px;
+}
+
+.kuro-badge,
+.kuro-summary-pill,
+.kuro-val-pill {
+  font-size: 10px;
+  font-weight: 600;
+  color: #cfd4df;
+  background: rgba(255, 255, 255, 0.075);
+  border-radius: 999px;
+  padding: 1px 6.5px;
+  white-space: nowrap;
+}
+
+.kuro-summary-pill strong {
+  color: #ff8e9c;
+}
+
+.kuro-chevron {
+  color: #8b92a2;
+  transition: transform 0.18s ease;
+  flex-shrink: 0;
+}
+
+.collapsible-section.is-collapsed .kuro-chevron {
+  transform: rotate(-90deg);
+}
+
+.collapsible-section.is-collapsed .kuro-collapse-body {
+  display: none;
+}
+
+.kuro-collapse-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5.5px;
+  padding-top: 2px;
+}
+
+.kuro-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.kuro-preset-grid .preset-pill {
+  min-height: 28px;
+  justify-content: center;
+  border-radius: 7px;
+  font-size: 11.5px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.kuro-preset-grid .preset-pill.active {
+  background: #b02334;
+  border-color: #d63a4d;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.kuro-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kuro-label {
+  font-size: 11.5px;
+  color: #d8dce6;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kuro-seg {
+  display: grid;
+  gap: 3px;
+  padding: 2.5px;
+  background: rgba(8, 9, 13, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 7.5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kuro-seg.seg-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.kuro-seg.seg-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.kuro-seg.seg-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.kuro-seg-btn {
+  height: 23px;
+  border: none;
+  border-radius: 5.5px;
+  background: transparent;
+  color: #9ca3b2;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: all 0.13s ease;
+}
+
+.kuro-seg-btn:hover {
+  color: #f1f3f8;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.kuro-seg-btn.active {
+  background: rgba(233, 231, 226, 0.94);
+  color: #18191e;
+  font-weight: 700;
+}
+
+.kuro-slider-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.setting-slider-block {
+  margin: 9px 1px 10px;
+}
+
+.kuro-reset-value {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.kuro-reset-value:hover {
+  color: #fff;
+  border-color: #b02334;
+}
+
+.kuro-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.15);
+  outline: none;
+  cursor: pointer;
+}
+
+.kuro-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #e9e7e2;
+  border: 2px solid #b02334;
+  cursor: pointer;
+}
+
+.kuro-toggle-row {
+  width: 100%;
+  min-height: 27px;
+  padding: 3px 2px;
+  border: none;
+  background: transparent;
+  color: #e4e6ee;
+  font-family: inherit;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.kuro-toggle-row:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.kuro-toggle-row .toggle-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toggle-track {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  flex-shrink: 0;
+  transition: background 0.16s ease;
+}
+
+.toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #cfd3de;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease;
+}
+
+.kuro-toggle-row.active .toggle-track {
+  background: #b02334;
+}
+
+.kuro-toggle-row.active .toggle-thumb {
+  transform: translateX(13px);
+  background: #ffffff;
+}
+
+.kuro-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.065);
+  margin: 1px 0;
+}
+
+.kuro-emotion-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.kuro-emotion-btn {
+  height: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #e6e8f0;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 0.13s ease;
+}
+
+.kuro-emotion-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.kuro-state-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.kuro-state-grid .chip-btn.mini {
+  height: 28px;
+  padding: 4px 4px;
+  font-size: 11px;
+  justify-content: center;
+}
+
+.kuro-mini-action {
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #dfe2ec;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2.5px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.kuro-mini-action:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.kuro-mini-action.accent {
+  background: #b02334;
+  border-color: #ce3749;
+  color: #ffffff;
+}
+
+.kuro-peck-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kuro-action-row {
+  display: flex;
+  gap: 6px;
+}
+
+.kuro-sub-btn {
+  flex: 1 1 0;
+  height: 27px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #e3e5ee;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.13s ease;
+}
+
+.kuro-sub-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.kuro-sub-btn.full {
+  flex: 1 1 100%;
+}
+
+.kuro-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+}
+
+.kuro-quit-btn {
+  border: 1px solid rgba(255, 102, 118, 0.28);
+  border-radius: 6.5px;
+  background: rgba(176, 35, 52, 0.18);
+  color: #ff8e9c;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.13s ease;
+}
+
+.kuro-quit-btn:hover {
+  background: #b02334;
+  border-color: #d93b4e;
+  color: #ffffff;
 }
 
 /* ==================== 3D Lookbook Modal ==================== */

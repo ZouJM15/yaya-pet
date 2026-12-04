@@ -6,6 +6,10 @@ export type FixedAudioGroup = 'keyboard' | 'mouse' | 'pet' | 'state';
 type Clip = { url: string; name: string; duration: number };
 const CHANNELS: AudioChannel[] = ['song', 'caw'];
 const FIXED_GROUPS: FixedAudioGroup[] = ['keyboard', 'mouse', 'pet', 'state'];
+const DARK_CROW_BUILTINS: Record<AudioChannel, string> = {
+  caw: '/audio/mephisto-dark-caw.wav',
+  song: '/audio/mephisto-dark-song.mp3',
+};
 const DB_NAME = 'mephisto-audio-v1';
 const STORE_NAME = 'clips';
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -77,6 +81,8 @@ export class MephistoAudio {
     state: true,
   };
   private masterEnabled = true;
+  private masterVolume = 1;
+  private darkCrowSongDuration = 3.5;
   private synth = new SoundEffectsSynth();
   public readonly ready: Promise<void>;
 
@@ -84,6 +90,10 @@ export class MephistoAudio {
     try {
       const savedMaster = localStorage.getItem('mephisto.audio.master.v1');
       if (savedMaster === 'false') this.masterEnabled = false;
+      const savedVolume = Number(localStorage.getItem('mephisto.audio.volume.v1'));
+      if (Number.isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 1 && localStorage.getItem('mephisto.audio.volume.v1') !== null) {
+        this.masterVolume = savedVolume;
+      }
     } catch { /* Keep default. */ }
     try {
       const saved = JSON.parse(localStorage.getItem('mephisto.audio.enabled.v1') ?? '{}');
@@ -95,11 +105,28 @@ export class MephistoAudio {
         if (typeof savedFixed[group] === 'boolean') this.fixedEnabled[group] = savedFixed[group];
       }
     } catch { /* Keep defaults when preferences are unavailable. */ }
+    this.synth.setMasterVolume(this.masterVolume);
     this.synth.bindUnlock();
+    void clipDuration(DARK_CROW_BUILTINS.song).then((duration) => {
+      if (Number.isFinite(duration) && duration > 0) {
+        this.darkCrowSongDuration = duration;
+        if (this.profileId === 'mephisto-dark') this.onChange();
+      }
+    }).catch(() => { /* Use the default animation duration if metadata is unavailable. */ });
     this.ready = this.restore();
   }
 
   public isMasterEnabled(): boolean { return this.masterEnabled; }
+  public getMasterVolume(): number { return this.masterVolume; }
+  public setMasterVolume(volume: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
+    this.synth.setMasterVolume(this.masterVolume);
+    for (const player of this.players.values()) {
+      player.volume = this.micWiredPlayers.has(player) ? 1 : this.masterVolume;
+    }
+    try { localStorage.setItem('mephisto.audio.volume.v1', String(this.masterVolume)); } catch { /* Session only. */ }
+    this.onChange();
+  }
   public setMasterEnabled(enabled: boolean): void {
     this.masterEnabled = enabled;
     try { localStorage.setItem('mephisto.audio.master.v1', String(enabled)); } catch { /* Session only. */ }
@@ -139,7 +166,15 @@ export class MephistoAudio {
     return this.clips.get(this.storageKey(channel));
   }
   public getSongDuration(): number {
-    return this.getClip('song')?.duration ?? 3.5;
+    return this.getClip('song')?.duration ??
+      (this.profileId === 'mephisto-dark' ? this.darkCrowSongDuration : 3.5);
+  }
+
+  public getDefaultAudioLabel(channel: AudioChannel): string {
+    if (this.profileId === 'mephisto-dark') {
+      return channel === 'song' ? '内置：黑鸦歌声' : '内置：黑鸦叫声';
+    }
+    return channel === 'song' ? '默认：内置轻快旋律' : '默认：内置鸣叫声';
   }
 
   public async setClip(channel: AudioChannel, file: File): Promise<void> {
@@ -185,7 +220,7 @@ export class MephistoAudio {
   }
 
   public getAudioStatusSummary(): 'all' | 'partial' | 'none' {
-    if (!this.masterEnabled) return 'none';
+    if (!this.masterEnabled || this.masterVolume === 0) return 'none';
     const flags = [
       this.enabled.song,
       this.enabled.caw,
@@ -203,7 +238,8 @@ export class MephistoAudio {
     if (!this.masterEnabled || !this.enabled[channel]) return;
     const key = this.storageKey(channel);
     const clip = this.clips.get(key);
-    if (!clip) {
+    const builtinUrl = this.profileId === 'mephisto-dark' ? DARK_CROW_BUILTINS[channel] : null;
+    if (!clip && !builtinUrl) {
       if (channel === 'caw') {
         this.synth.play(isMephisto ? 'crowCaw' : 'chickCaw');
       } else if (channel === 'song') {
@@ -213,10 +249,11 @@ export class MephistoAudio {
     }
     let player = this.players.get(key);
     if (!player) {
-      player = new Audio(clip.url);
+      player = new Audio(clip?.url ?? builtinUrl!);
       this.players.set(key, player);
     }
     if (channel === 'song') this.attachMicEffect(player);
+    player.volume = this.micWiredPlayers.has(player) ? 1 : this.masterVolume;
     try { player.currentTime = 0; } catch { /* Metadata may still be loading. */ }
     void player.play().catch(() => { /* Browser autoplay rules may block an idle song. */ });
   }
@@ -224,10 +261,10 @@ export class MephistoAudio {
   private attachMicEffect(player: HTMLAudioElement): void {
     if (this.micWiredPlayers.has(player)) return;
     const ctx = this.synth.getContext();
-    if (!ctx) return;
+    const output = this.synth.getOutputNode();
+    if (!ctx || !output) return;
     try {
       const source = ctx.createMediaElementSource(player);
-      this.micWiredPlayers.add(player);
 
       // Clean stage microphone EQ: trim sub-bass rumble, gentle presence, tame high-freq hiss
       const highpass = ctx.createBiquadFilter();
@@ -265,14 +302,15 @@ export class MephistoAudio {
       presence.connect(lowpass);
 
       lowpass.connect(dry);
-      dry.connect(ctx.destination);
+      dry.connect(output);
 
       lowpass.connect(delay);
       delay.connect(echoTone);
       echoTone.connect(wet);
-      wet.connect(ctx.destination);
+      wet.connect(output);
       echoTone.connect(feedback);
       feedback.connect(delay);
+      this.micWiredPlayers.add(player);
     } catch {
       /* Fallback to direct HTMLAudioElement playback if MediaElementSource is unsupported. */
     }

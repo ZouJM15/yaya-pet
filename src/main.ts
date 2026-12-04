@@ -29,11 +29,8 @@ import type {
 
 const PET_W = 360;
 const PET_H = 350;
-const EDGE_H = 350;
 const POPOVER_W = 400;
 const POPOVER_H = 448;
-const DESKTOP_W = PET_W + POPOVER_W * 2;
-const DESKTOP_H = POPOVER_H;
 // The visible bird and keyboard sit inside the transparent 350px canvas.
 const PET_TOP_TRANSPARENT = 42;
 const PET_BOTTOM_TRANSPARENT = 48;
@@ -48,29 +45,29 @@ const LAYOUT_LABELS: Record<KeyboardLayoutId, string> = {
 const PRESET_APPEARANCES: Record<'mephisto-dark' | 'mephisto-white', CharacterAppearance> = {
   'mephisto-dark': {
     preset: 'mephisto-dark',
-    featherColor: '#24252c',
-    wingColor: '#24252c',
-    beakColor: '#3e414d',
+    featherColor: '#20222a',
+    wingColor: '#20222a',
+    beakColor: '#373a46',
     beakStyle: 'rounded',
-    scleraColor: '#f5f6fa',
-    pupilColor: '#7f1328',
+    scleraColor: '#eceae4',
+    pupilColor: '#8e1628',
     tuftStyle: 'trio',
-    tuftColor: '#24252c',
+    tuftColor: '#20222a',
     tailStyle: 'fan3',
-    tailColor: '#24252c',
+    tailColor: '#20222a',
   },
   'mephisto-white': {
     preset: 'mephisto-white',
-    featherColor: '#f4f5f8',
-    wingColor: '#f4f5f8',
+    featherColor: '#f2eee6',
+    wingColor: '#f2eee6',
     beakColor: '#3e414d',
     beakStyle: 'rounded',
-    scleraColor: '#f5f6fa',
+    scleraColor: '#f7f3ec',
     pupilColor: '#7f1328',
     tuftStyle: 'trio',
-    tuftColor: '#f4f5f8',
+    tuftColor: '#f2eee6',
     tailStyle: 'fan3',
-    tailColor: '#f4f5f8',
+    tailColor: '#f2eee6',
   },
 };
 
@@ -102,23 +99,16 @@ function createDefaultPresets(): PetPresetItem[] {
 const MAX_CUSTOM_PECK_KEYS = 3;
 
 const BEHAVIOR_PREVIEW_ITEMS: { id: BehaviorState3D; title: string; desc: string }[] = [
-  { id: 'idle', title: '待机', desc: '待机放空' },
-  { id: 'work', title: '工作', desc: '认真打字' },
-  { id: 'angry', title: '生气', desc: '起床气' },
-  { id: 'starry', title: '单戳', desc: '星星眼' },
-  { id: 'happy', title: '摸头', desc: '开心哄好' },
-  { id: 'sing', title: '唱歌', desc: '立麦独唱' },
-  { id: 'sleep', title: '睡眠', desc: '深度睡眠' },
-  { id: 'grabbed', title: '捧起', desc: '双手捧起' },
-  { id: 'dizzy', title: '眩晕', desc: '摇晕状态' },
+  { id: 'happy', title: '😊 开心', desc: '开心哄好' },
+  { id: 'starry', title: '✨ 星星眼', desc: '闪亮星星眼' },
+  { id: 'angry', title: '💢 生气', desc: '气呼呼' },
+  { id: 'dizzy', title: '😵 眩晕', desc: '摇晕状态' },
+  { id: 'sleep', title: '💤 睡眠', desc: '深度睡眠' },
+  { id: 'sing', title: '🎤 唱歌', desc: '立麦独唱' },
 ];
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
-}
-
-function clampPetWindowY(y: number, top: number, bottom: number): number {
-  return clamp(y, top - PET_TOP_TRANSPARENT, bottom - PET_H + PET_BOTTOM_TRANSPARENT);
 }
 
 class MephistoApp {
@@ -126,6 +116,23 @@ class MephistoApp {
 
   private appearance: CharacterAppearance = { ...PRESET_APPEARANCES['mephisto-dark'] };
   private pupilRoundness = 1.0;
+  private petScale = 1;
+  private scaleChangeTask: Promise<void> = Promise.resolve();
+  private get petWidth(): number { return Math.round(PET_W * this.petScale); }
+  private get petHeight(): number { return Math.round(PET_H * this.petScale); }
+  private get desktopWidth(): number { return this.petWidth + POPOVER_W * 2; }
+  private get desktopHeight(): number { return Math.max(POPOVER_H, this.petHeight); }
+
+  private clampPetWindowY(y: number, top: number, bottom: number): number {
+    return clamp(y, top - PET_TOP_TRANSPARENT * this.petScale,
+      bottom - this.petHeight + PET_BOTTOM_TRANSPARENT * this.petScale);
+  }
+  private petOpacity = 1;
+  private gazeMode: 'screen' | 'direct' = 'screen';
+  private alwaysOnTop = true;
+  private yieldFullscreen = false;
+  private appliedAlwaysOnTop: boolean | null = null;
+  private checkingFullscreen = false;
   private previewBehavior: BehaviorState3D = 'idle';
   private prevBehaviorState: BehaviorState3D = 'idle';
   private previewLocked = false;
@@ -133,6 +140,7 @@ class MephistoApp {
   private nativeIgnoreCursor = false;
   private autoPasswordPrivacy = true;
   private passwordPrivacy = false;
+  private lightweightMode = false;
   private canvasTheme: CanvasTheme = 'light';
   private layoutId: KeyboardLayoutId = '98';
   private orientation: KeyboardOrientation = 'mephisto';
@@ -146,11 +154,10 @@ class MephistoApp {
   private peckMode: PeckMode = 'nearby';
   private customPeckKeys: string[] = ['Space', 'Enter', 'Backspace'];
   private isRecordingPeckKey = false;
-  private activeTab: ControlTabId = 'pet';
+  private activeTab: ControlTabId = 'appearance';
   private privacyMode = false;
   private showKeyBubbles = true;
   private bubbleTheme: BubbleTheme = 'light';
-  private autoDemo = false;
   private autostartEnabled = false;
   private autostartBusy = false;
 
@@ -160,6 +167,9 @@ class MephistoApp {
   private settingsSwitchTask: Promise<void> = Promise.resolve();
   private popoverSide: 'left' | 'right' = 'right';
   private edgeDock: EdgeDockSide = 'none';
+  private edgeDockPreview: EdgeDockSide = 'none';
+  private edgeDockPreviewY = 0;
+  private edgeDockPreviewMon: { left: number; top: number; right: number; bottom: number } | null = null;
   private edgePullActive = false;
   private gearDwellVisible = false;
   private gearDwellTimer: number | null = null;
@@ -232,248 +242,383 @@ class MephistoApp {
           <button class="pet-gear-btn" id="btn-settings-gear" title="打开 / 收起设置">⚙</button>
         </main>
 
-        <!-- Floating Popover Settings Panel beside the Pet -->
-        <aside class="settings-popover collapsed" id="settings-popover">
-          <header class="popover-header" id="popover-header">
-            <div class="popover-brand">
-              <span class="brand-dot"></span>
-              <span class="popover-title">鸦鸦设置</span>
-            </div>
-            <div class="popover-tools">
-              <button class="mini-icon-btn" id="btn-auto-demo" title="自动演示">演示</button>
-              <button class="mini-icon-btn" id="btn-reset-cam" title="复位视角">复位</button>
-              <button class="mini-icon-btn close" id="btn-close-settings" title="关闭设置">✕</button>
+        <!-- KuroCat Scheme-A 3-Tab Floating Context Menu -->
+        <aside class="settings-popover kuro-menu collapsed" id="settings-popover">
+          <header class="kuro-header-row" id="popover-header">
+            <div class="kuro-header-title" id="popover-title">🐦‍⬛ 鸦鸦桌宠</div>
+            <div class="kuro-header-actions">
+              <button class="kuro-icon-btn" id="btn-header-mute" type="button" title="静音 / 取消静音" aria-label="静音切换">
+                <svg class="icon-vol-on" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                </svg>
+                <svg class="icon-vol-muted" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                  <line x1="22" y1="9" x2="16" y2="15"></line>
+                  <line x1="16" y1="9" x2="22" y2="15"></line>
+                </svg>
+              </button>
+              <button class="kuro-icon-btn close" id="btn-close-settings" type="button" title="关闭菜单 (Esc)" aria-label="关闭">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M18 6L6 18M6 6l12 12"></path>
+                </svg>
+              </button>
             </div>
           </header>
 
-          <nav class="deck-tabs" role="tablist">
-            <button class="deck-tab active" data-tab="pet">宠物</button>
-            <button class="deck-tab" data-tab="keyboard">键盘</button>
-            <button class="deck-tab" data-tab="peck">啄键</button>
-            <button class="deck-tab" data-tab="audio">音效</button>
-            <button class="deck-tab" data-tab="privacy">通用</button>
+          <!-- 3-Tab Segmented Bar: 外观 | 互动 | 系统 -->
+          <nav class="kuro-tabs" role="tablist">
+            <button class="kuro-tab active" data-tab="appearance" type="button" role="tab">
+              <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l1.9 4.6L19 9.5l-4.2 3.1L16 17.8 12 15l-4 2.8 1.2-5.2L5 9.5l5.1-1.9L12 3z"></path>
+              </svg>
+              <span>外观</span>
+            </button>
+            <button class="kuro-tab" data-tab="interact" type="button" role="tab">
+              <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="7.5" cy="9" r="1.6"></circle>
+                <circle cx="12" cy="7" r="1.6"></circle>
+                <circle cx="16.5" cy="9" r="1.6"></circle>
+                <path d="M8.2 14.2c1.2-1.2 2.4-1.8 3.8-1.8s2.6.6 3.8 1.8c1 1 .8 2.8-.4 3.4-1 .5-2.1.2-3.4.2s-2.4.3-3.4-.2c-1.2-.6-1.4-2.4-.4-3.4z"></path>
+              </svg>
+              <span>互动</span>
+            </button>
+            <button class="kuro-tab" data-tab="system" type="button" role="tab">
+              <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" y1="7" x2="20" y2="7"></line>
+                <circle cx="9" cy="7" r="2"></circle>
+                <line x1="4" y1="17" x2="20" y2="17"></line>
+                <circle cx="15" cy="17" r="2"></circle>
+              </svg>
+              <span>系统</span>
+            </button>
           </nav>
 
-          <div class="popover-body">
-            <!-- Tab 1: Pet Settings -->
-            <div class="deck-pane" data-pane="pet">
-              <div class="setting-card">
-                <div class="setting-row">
-                  <span class="row-label">宠物设定</span>
-                  <div class="setting-controls">
-                    <div class="chip-group" id="preset-list"></div>
-                  </div>
+          <div class="popover-body kuro-body">
+            <!-- ==================== TAB 1: 外观 ==================== -->
+            <div class="deck-pane kuro-pane" data-pane="appearance">
+              <section class="kuro-card">
+                <div class="kuro-card-head">
+                  <span class="kuro-card-title-group">
+                    <span class="kuro-card-title">角色外观</span>
+                    <span class="kuro-badge" id="preset-count">2</span>
+                  </span>
                 </div>
-                <div class="setting-row">
-                  <span class="row-label">眼睛</span>
-                  <div class="setting-controls">
-                    <div class="chip-group" id="mephisto-eye-presets">
-                      <button class="chip-btn mini" data-mephisto-eye="dark-ruby">红眼黑瞳</button>
-                      <button class="chip-btn mini active" data-mephisto-eye="dark-crimson">白眼深红瞳</button>
-                      <button class="chip-btn mini" data-mephisto-eye="white-ruby">白眼红瞳</button>
-                      <button class="chip-btn mini" data-mephisto-eye="white-crimson">白眼深红瞳</button>
-                    </div>
-                    <label class="pupil-control" id="pupil-control">
-                      细
-                      <input id="pupil-roundness" type="range" min="0" max="100" value="100" aria-label="瞳孔圆润程度" />
-                      圆
-                    </label>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <span class="row-label">头顶羽</span>
-                  <div class="setting-controls">
-                    <button class="chip-btn mini active" data-tuft="trio">有</button>
-                    <button class="chip-btn mini" data-tuft="none">无</button>
-                    <span class="row-label" style="margin-left:8px;">尾巴羽</span>
-                    <button class="chip-btn mini active" data-tail="fan3">有</button>
-                    <button class="chip-btn mini" data-tail="none">无</button>
-                  </div>
-                </div>
-              </div>
+                <div class="kuro-preset-grid" id="preset-list"></div>
+              </section>
 
-              <div class="setting-card">
-                <div class="setting-row setting-row-stacked">
-                  <span class="row-label">专属声音</span>
-                  <div class="setting-controls audio-settings">
-                    <div class="audio-grid">
-                      <div class="audio-item">
-                        <div class="audio-item-head">
-                          <span class="audio-item-title">歌声 (≤5s)</span>
-                          <small data-audio-info="song"></small>
-                        </div>
-                        <div class="audio-item-actions">
-                          <label class="audio-upload-btn">上传音频<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="song" aria-label="上传歌声" /></label>
-                          <button type="button" class="audio-clear-btn" data-audio-clear="song">清除</button>
-                          <button type="button" class="chip-btn mini accent audio-play-btn" id="btn-song-sing">唱歌</button>
-                        </div>
-                      </div>
-                      <div class="audio-item">
-                        <div class="audio-item-head">
-                          <span class="audio-item-title">双击叫声</span>
-                          <small data-audio-info="caw"></small>
-                        </div>
-                        <div class="audio-item-actions">
-                          <label class="audio-upload-btn">上传音频<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="caw" aria-label="上传叫声" /></label>
-                          <button type="button" class="audio-clear-btn" data-audio-clear="caw">清除</button>
-                          <button type="button" class="chip-btn mini accent audio-play-btn" id="btn-caw-chirp">鸣叫</button>
-                        </div>
-                      </div>
+              <section class="kuro-card collapsible-section" data-collapse-card="dress">
+                <button class="kuro-card-head kuro-collapse-head" data-collapse-toggle="dress" type="button" aria-expanded="true">
+                  <span class="kuro-card-title-group">
+                    <span class="kuro-card-title">装扮与五官</span>
+                  </span>
+                  <svg class="kuro-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+                </button>
+                <div class="kuro-collapse-body">
+                  <div class="kuro-row" id="mephisto-eye-row">
+                    <span class="kuro-label">眼眸配色</span>
+                    <div class="kuro-seg seg-2" id="mephisto-eye-presets">
+                      <button class="kuro-seg-btn" data-mephisto-eye="dark-ruby" type="button">红眼黑瞳</button>
+                      <button class="kuro-seg-btn active" data-mephisto-eye="dark-crimson" type="button">白眼深红</button>
+                      <button class="kuro-seg-btn" data-mephisto-eye="white-ruby" type="button">白眼红瞳</button>
+                      <button class="kuro-seg-btn" data-mephisto-eye="white-crimson" type="button">白眼深红</button>
                     </div>
-                    <span class="pane-tip audio-status-tip" id="audio-message" role="status"></span>
+                  </div>
+                  <div class="kuro-slider-block" id="pupil-control">
+                    <div class="kuro-card-head">
+                      <span class="kuro-label">瞳孔圆润度</span>
+                      <span class="kuro-val-pill" id="pupil-value">100%</span>
+                    </div>
+                    <input id="pupil-roundness" class="kuro-slider" type="range" min="0" max="100" value="100" aria-label="瞳孔圆润程度" />
+                  </div>
+                  <div class="kuro-row">
+                    <span class="kuro-label">头顶呆毛</span>
+                    <div class="kuro-seg seg-2">
+                      <button class="kuro-seg-btn active" data-tuft="trio" type="button">保留</button>
+                      <button class="kuro-seg-btn" data-tuft="none" type="button">隐藏</button>
+                    </div>
+                  </div>
+                  <div class="kuro-row">
+                    <span class="kuro-label">尾羽造型</span>
+                    <div class="kuro-seg seg-2">
+                      <button class="kuro-seg-btn active" data-tail="fan3" type="button">保留</button>
+                      <button class="kuro-seg-btn" data-tail="none" type="button">隐藏</button>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </section>
+
+              <section class="kuro-card">
+                <div class="kuro-card-head"><span class="kuro-card-title">尺寸与透明度</span></div>
+                <div class="kuro-slider-block setting-slider-block">
+                  <div class="kuro-card-head">
+                    <label class="kuro-label" for="pet-scale">整体尺寸</label>
+                    <button class="kuro-val-pill kuro-reset-value" id="pet-scale-reset" type="button" title="恢复 100%">100%</button>
+                  </div>
+                  <input id="pet-scale" class="kuro-slider" type="range" min="20" max="150" value="100" aria-label="整体尺寸" />
+                </div>
+                <div class="kuro-slider-block setting-slider-block">
+                  <div class="kuro-card-head">
+                    <label class="kuro-label" for="pet-opacity">不透明度</label>
+                    <button class="kuro-val-pill kuro-reset-value" id="pet-opacity-reset" type="button" title="恢复 100%">100%</button>
+                  </div>
+                  <input id="pet-opacity" class="kuro-slider" type="range" min="20" max="100" value="100" aria-label="不透明度" />
+                </div>
+              </section>
+
+              <section class="kuro-card collapsible-section" data-collapse-card="kb">
+                <button class="kuro-card-head kuro-collapse-head" data-collapse-toggle="kb" type="button" aria-expanded="true">
+                  <span class="kuro-card-title-group">
+                    <span class="kuro-card-title">键盘设置</span>
+                    <span class="kuro-summary-pill" id="kb-summary-pill">98键</span>
+                  </span>
+                  <svg class="kuro-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+                </button>
+                <div class="kuro-collapse-body">
+                  <div class="kuro-seg seg-4">
+                    <button class="kuro-seg-btn" data-layout="65" type="button">65%</button>
+                    <button class="kuro-seg-btn active" data-layout="98" type="button">98 键</button>
+                    <button class="kuro-seg-btn" data-layout="108" type="button">108 键</button>
+                    <button class="kuro-seg-btn" data-layout="macbook" type="button">MacBook</button>
+                  </div>
+                  <div class="kuro-row">
+                    <span class="kuro-label">朝向视角</span>
+                    <div class="kuro-seg seg-2">
+                      <button class="kuro-seg-btn active" data-orient="mephisto" type="button">面向桌宠</button>
+                      <button class="kuro-seg-btn" data-orient="viewer" type="button">面向观众</button>
+                    </div>
+                  </div>
+                  <div class="kuro-row">
+                    <span class="kuro-label">键鼠配色</span>
+                    <div class="kuro-seg seg-2">
+                      <button class="kuro-seg-btn active" data-theme="retro" type="button">奶白复古橙</button>
+                      <button class="kuro-seg-btn" data-kb-mode="follow" type="button">随角色色</button>
+                    </div>
+                  </div>
+                  <div class="kuro-row hidden" id="kb-follow-variants">
+                    <span class="kuro-label">键帽对比</span>
+                    <div class="kuro-seg seg-2">
+                      <button class="kuro-seg-btn active" data-kb-variant="light" type="button">浅灰键帽</button>
+                      <button class="kuro-seg-btn" data-kb-variant="contrast" type="button">深灰撞色</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
             </div>
 
-            <!-- Tab 2: Keyboard Layout -->
-            <div class="deck-pane hidden" data-pane="keyboard">
-              <div class="setting-card">
-                <div class="setting-row">
-                  <span class="row-label">键盘配列</span>
-                  <div class="setting-controls">
-                    <button class="chip-btn mini" data-layout="65">65%</button>
-                    <button class="chip-btn mini active" data-layout="98">98键</button>
-                    <button class="chip-btn mini" data-layout="108">108键</button>
-                    <button class="chip-btn mini" data-layout="macbook">MacBook</button>
+            <!-- ==================== TAB 2: 互动 ==================== -->
+            <div class="deck-pane kuro-pane hidden" data-pane="interact">
+              <section class="kuro-card collapsible-section" data-collapse-card="emotions">
+                <button class="kuro-card-head kuro-collapse-head" data-collapse-toggle="emotions" type="button" aria-expanded="true">
+                  <span class="kuro-card-title-group">
+                    <span class="kuro-card-title">互动</span>
+                    <span class="kuro-summary-pill">敲击 <strong id="key-count">0</strong> · <strong id="apm-val">0</strong> APM</span>
+                  </span>
+                  <svg class="kuro-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+                </button>
+                <div class="kuro-collapse-body">
+                  <div class="kuro-state-grid" id="state-3d-group"></div>
+                  <div class="kuro-emotion-grid">
+                    <button class="kuro-emotion-btn" id="act-caw" type="button"><span>🗣️</span><span>嘎叫</span></button>
+                    <button class="kuro-emotion-btn" id="act-space" type="button"><span>⌨️</span><span>敲空格</span></button>
+                    <button class="kuro-emotion-btn" id="act-mouse" type="button"><span>🖱️</span><span>滑鼠</span></button>
+                  </div>
+                  <div class="kuro-card-head">
+                    <span class="pane-tip">点击表情可预览，敲键盘或点右侧按钮恢复自动</span>
+                    <button class="kuro-mini-action" id="act-auto" type="button">恢复自动</button>
                   </div>
                 </div>
-                <div class="setting-row">
-                  <span class="row-label">摆放朝向</span>
-                  <div class="setting-controls">
-                    <div class="seg-group">
-                      <button class="seg-btn active" data-orient="mephisto">面向桌宠</button>
-                      <button class="seg-btn" data-orient="viewer">面向自己</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <span class="row-label">键鼠话筒</span>
-                  <div class="setting-controls">
-                    <button class="chip-btn mini active" data-theme="retro"><span class="swatch swatch-retro"></span>奶白复古橙</button>
-                    <button class="chip-btn mini" data-kb-mode="follow">随动物</button>
-                    <div class="seg-group hidden" id="kb-follow-variants">
-                      <button class="seg-btn active" data-kb-variant="light">形式1</button>
-                      <button class="seg-btn" data-kb-variant="contrast">形式2</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+              </section>
 
-            <!-- Tab 3: Beak Peck -->
-            <div class="deck-pane hidden" data-pane="peck">
-              <div class="setting-card">
-                <div class="setting-row">
-                  <span class="row-label">啄键模式</span>
-                  <div class="setting-controls">
-                    <button class="chip-btn mini" data-peck="off">关闭</button>
-                    <button class="chip-btn mini active" data-peck="nearby">就近随机</button>
-                    <button class="chip-btn mini" data-peck="custom">自定义(≤3)</button>
-                    <button class="chip-btn mini accent" id="act-test-peck">试啄</button>
+              <section class="kuro-card collapsible-section is-collapsed" data-collapse-card="peck">
+                <button class="kuro-card-head kuro-collapse-head" data-collapse-toggle="peck" type="button" aria-expanded="false">
+                  <span class="kuro-card-title-group">
+                    <span class="kuro-card-title">鸟喙啄键模式</span>
+                    <span class="kuro-summary-pill" id="peck-summary-pill">就近随机</span>
+                  </span>
+                  <svg class="kuro-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+                </button>
+                <div class="kuro-collapse-body">
+                  <div class="kuro-seg seg-3">
+                    <button class="kuro-seg-btn active" data-peck="nearby" type="button">就近随机</button>
+                    <button class="kuro-seg-btn" data-peck="custom" type="button">自定义(≤3)</button>
+                    <button class="kuro-seg-btn" data-peck="off" type="button">关闭</button>
                   </div>
-                </div>
-                <div class="setting-row" id="peck-nearby-tip">
-                  <span class="row-label">说明</span>
-                  <span class="pane-tip">嘴前按键随机用鸟喙啄，远处按键用翅膀敲。</span>
-                </div>
-                <div class="setting-row hidden" id="peck-custom-row">
-                  <span class="row-label">专属键 <em class="peck-count" id="peck-custom-count">3/3</em></span>
-                  <div class="setting-controls">
+                  <div class="kuro-row" id="peck-nearby-tip">
+                    <span class="pane-tip">嘴前按键随机用鸟喙啄，远处用翅膀敲。</span>
+                    <button class="kuro-mini-action" id="act-test-peck" type="button">试啄一下</button>
+                  </div>
+                  <div class="kuro-peck-custom hidden" id="peck-custom-row">
+                    <div class="kuro-card-head">
+                      <span class="kuro-label">专属啄键 <em class="peck-count" id="peck-custom-count">3/3</em></span>
+                      <div>
+                        <button class="kuro-mini-action" id="btn-record-peck" type="button">+ 录入按键</button>
+                        <button class="kuro-mini-action accent hidden" id="btn-confirm-peck" type="button">完成</button>
+                      </div>
+                    </div>
                     <div class="chip-group" id="peck-custom-list"></div>
-                    <button class="chip-btn mini" id="btn-record-peck">+ 按键盘录入</button>
-                    <button class="chip-btn mini accent hidden" id="btn-confirm-peck">确定</button>
                   </div>
                 </div>
-              </div>
-            </div>
+              </section>
 
-            <!-- Tab 4: Audio Switches -->
-            <div class="deck-pane hidden" data-pane="audio">
-              <div class="setting-card">
-                <div class="setting-row">
-                  <span class="row-label">总控</span>
-                  <div class="setting-controls">
-                    <button class="chip-btn mini active" id="btn-audio-master">全部声音：开启</button>
+              <section class="kuro-card collapsible-section is-collapsed" data-collapse-card="audio">
+                <button class="kuro-card-head kuro-collapse-head" data-collapse-toggle="audio" type="button" aria-expanded="false">
+                  <span class="kuro-card-title-group">
+                    <span class="kuro-card-title">声音与音效</span>
+                    <span class="kuro-summary-pill" id="audio-summary-pill">已开启</span>
+                  </span>
+                  <svg class="kuro-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+                </button>
+                <div class="kuro-collapse-body">
+                  <button class="kuro-toggle-row active" id="btn-audio-master" type="button" role="switch" aria-checked="true">
+                    <span class="toggle-label">全部声音总控</span>
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </button>
+                  <div class="kuro-slider-block setting-slider-block">
+                    <div class="kuro-card-head">
+                      <label class="kuro-label" for="master-volume">总音量</label>
+                      <button class="kuro-val-pill kuro-reset-value" id="master-volume-reset" type="button" title="恢复 100%">100%</button>
+                    </div>
+                    <input id="master-volume" class="kuro-slider" type="range" min="0" max="100" value="100" aria-label="总音量" />
                   </div>
-                </div>
-                <div class="setting-row">
-                  <span class="row-label">音效分项</span>
-                  <div class="setting-controls">
-                    <button class="chip-btn mini active" data-fixed-audio-btn="keyboard">按键音：开</button>
-                    <button class="chip-btn mini active" data-fixed-audio-btn="mouse">鼠标音：开</button>
-                    <button class="chip-btn mini active" data-fixed-audio-btn="pet">摸头音：开</button>
-                    <button class="chip-btn mini active" data-fixed-audio-btn="state">状态特效：开</button>
-                    <button class="chip-btn mini active" data-custom-audio-btn="song">歌声：开</button>
-                    <button class="chip-btn mini active" data-custom-audio-btn="caw">双击叫声：开</button>
+                  <div class="kuro-divider"></div>
+                  <button class="kuro-toggle-row active" data-fixed-audio-btn="keyboard" type="button" role="switch" aria-checked="true">
+                    <span class="toggle-label">打字按键音效</span>
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </button>
+                  <button class="kuro-toggle-row active" data-fixed-audio-btn="mouse" type="button" role="switch" aria-checked="true">
+                    <span class="toggle-label">鼠标点击音效</span>
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </button>
+                  <button class="kuro-toggle-row active" data-fixed-audio-btn="pet" type="button" role="switch" aria-checked="true">
+                    <span class="toggle-label">摸头互动音效</span>
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </button>
+                  <button class="kuro-toggle-row active" data-fixed-audio-btn="state" type="button" role="switch" aria-checked="true">
+                    <span class="toggle-label">状态切换特效音</span>
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </button>
+                  <button class="kuro-toggle-row active" data-custom-audio-btn="song" type="button" role="switch" aria-checked="true">
+                    <span class="toggle-label">立麦唱歌音频</span>
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </button>
+                  <button class="kuro-toggle-row active" data-custom-audio-btn="caw" type="button" role="switch" aria-checked="true">
+                    <span class="toggle-label">双击嘎叫音效</span>
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </button>
+                  <div class="kuro-divider"></div>
+                  <div class="audio-grid">
+                    <div class="audio-item">
+                      <div class="audio-item-head">
+                        <span class="audio-item-title">自定义歌声 (≤5s)</span>
+                        <small data-audio-info="song"></small>
+                      </div>
+                      <div class="audio-item-actions">
+                        <label class="audio-upload-btn">上传<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="song" aria-label="上传歌声" /></label>
+                        <button type="button" class="audio-clear-btn" data-audio-clear="song">清除</button>
+                        <button type="button" class="kuro-mini-action accent" id="btn-song-sing">试唱</button>
+                      </div>
+                    </div>
+                    <div class="audio-item">
+                      <div class="audio-item-head">
+                        <span class="audio-item-title">自定义双击叫声</span>
+                        <small data-audio-info="caw"></small>
+                      </div>
+                      <div class="audio-item-actions">
+                        <label class="audio-upload-btn">上传<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="caw" aria-label="上传叫声" /></label>
+                        <button type="button" class="audio-clear-btn" data-audio-clear="caw">清除</button>
+                        <button type="button" class="kuro-mini-action accent" id="btn-caw-chirp">试叫</button>
+                      </div>
+                    </div>
                   </div>
+                  <span class="pane-tip audio-status-tip" id="audio-message" role="status"></span>
                 </div>
-              </div>
-            </div>
+              </section>
 
-            <!-- Tab 5: General & Privacy -->
-            <div class="deck-pane hidden" data-pane="privacy">
-              <div class="setting-card">
-                <div class="setting-row">
-                  <span class="row-label">隐私保护</span>
-                  <div class="setting-controls">
-                    <button class="chip-btn mini active" id="btn-privacy-toggle">输入密码时捂眼：开启</button>
-                    <button class="chip-btn mini active" id="btn-privacy-bubbles">悬浮按键气泡：开启</button>
-                    <div class="seg-group" id="bubble-theme-group">
-                      <button class="seg-btn active" data-bubble-theme="light">浅色</button>
-                      <button class="seg-btn" data-bubble-theme="dark">深色</button>
+              <section class="kuro-card collapsible-section is-collapsed" data-collapse-card="privacy">
+                <button class="kuro-card-head kuro-collapse-head" data-collapse-toggle="privacy" type="button" aria-expanded="false">
+                  <span class="kuro-card-title-group">
+                    <span class="kuro-card-title">陪伴与隐私</span>
+                    <span class="kuro-summary-pill" id="privacy-summary-pill">防偷窥开</span>
+                  </span>
+                  <svg class="kuro-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+                </button>
+                <div class="kuro-collapse-body">
+                  <div class="kuro-row">
+                    <span class="kuro-label">眼神跟随</span>
+                    <div class="kuro-seg seg-2">
+                      <button class="kuro-seg-btn active" data-gaze-mode="screen" type="button" title="以屏幕位置自然跟随">自然跟随</button>
+                      <button class="kuro-seg-btn" data-gaze-mode="direct" type="button" title="从鸦鸦的位置直视鼠标">直视鼠标</button>
+                    </div>
+                  </div>
+                  <button class="kuro-toggle-row active" id="btn-privacy-toggle" type="button" role="switch" aria-checked="true">
+                    <span class="toggle-label">输密码自动捂眼防偷窥</span>
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </button>
+                  <button class="kuro-toggle-row active" id="btn-privacy-bubbles" type="button" role="switch" aria-checked="true">
+                    <span class="toggle-label">悬浮按键气泡</span>
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                  </button>
+                  <div class="kuro-row">
+                    <span class="kuro-label">气泡配色</span>
+                    <div class="kuro-seg seg-2" id="bubble-theme-group">
+                      <button class="kuro-seg-btn active" data-bubble-theme="light" type="button">浅色</button>
+                      <button class="kuro-seg-btn" data-bubble-theme="dark" type="button">深色</button>
                     </div>
                   </div>
                 </div>
-                <div class="setting-row">
-                  <span class="row-label">系统启动</span>
-                  <div class="setting-controls">
-                    <button class="chip-btn mini" id="btn-autostart">开机自启：关闭</button>
-                    <span class="pane-tip" id="autostart-message" role="status"></span>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <span class="row-label">拖拽贴边</span>
-                  <span class="pane-tip">左键长按鸦鸦或键鼠拖向桌面边缘即可丝滑贴边；双击或轻拽鸦鸦即可拉出归位。</span>
-                </div>
-              </div>
+              </section>
             </div>
 
-            <!-- Tab 6: Interact -->
-            <div class="deck-pane hidden" data-pane="interact">
-              <div class="setting-card">
-                <div class="setting-row">
-                  <span class="row-label">快捷动作</span>
-                  <div class="setting-controls">
-                    <button class="chip-btn mini" id="act-pet">摸头</button>
-                    <button class="chip-btn mini" id="act-caw">嘎叫</button>
-                    <button class="chip-btn mini" id="act-sing">点歌</button>
-                    <button class="chip-btn mini" id="act-auto">自动</button>
-                    <button class="chip-btn mini" id="act-space">空格</button>
-                    <button class="chip-btn mini" id="act-mouse">滑鼠</button>
-                    <button class="chip-btn mini" id="btn-open-lookbook">定妆照</button>
-                  </div>
+            <!-- ==================== TAB 3: 系统 ==================== -->
+            <div class="deck-pane kuro-pane hidden" data-pane="system">
+              <section class="kuro-card">
+                <div class="kuro-card-head">
+                  <span class="kuro-card-title">窗口与性能</span>
                 </div>
-                <div class="setting-row">
-                  <span class="row-label">统计</span>
-                  <div class="setting-controls">
-                    <div class="stats-inline" style="margin-left:0;">
-                      <span>敲击 <strong id="key-count">0</strong></span>
-                      <span><strong id="apm-val">0</strong> APM</span>
-                    </div>
-                  </div>
+                <button class="kuro-toggle-row" id="btn-lightweight-mode" type="button" role="switch" aria-checked="false">
+                  <span class="toggle-label">轻量省电模式（1.25x 无阴影）</span>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </button>
+                <button class="kuro-toggle-row active" id="btn-always-on-top" type="button" role="switch" aria-checked="true">
+                  <span class="toggle-label">始终置顶显示</span>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </button>
+                <button class="kuro-toggle-row" id="btn-yield-fullscreen" type="button" role="switch" aria-checked="false">
+                  <span class="toggle-label">全屏视频或游戏时退让</span>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </button>
+                <button class="kuro-toggle-row" id="btn-autostart" type="button" role="switch" aria-checked="false">
+                  <span class="toggle-label" id="autostart-label">开机自动启动</span>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </button>
+                <span class="pane-tip" id="autostart-message" role="status"></span>
+                <span class="pane-tip" id="window-behavior-message" role="status"></span>
+                <div class="kuro-action-row">
+                  <button class="kuro-sub-btn" id="btn-reset-pos" type="button">重置窗口位置</button>
                 </div>
-                <div class="setting-row" id="state-3d-row">
-                  <span class="row-label">状态预览</span>
-                  <div class="chip-group" id="state-3d-group"></div>
+                <span class="pane-tip">左键长按鸦鸦或键鼠拖向屏幕边缘松手即可趴边；双击或往回拽即可归位。</span>
+              </section>
+
+              <section class="kuro-card">
+                <div class="kuro-card-head">
+                  <span class="kuro-card-title-group">
+                    <span class="kuro-card-title">AI 任务联动 &amp; MCP</span>
+                    <span class="kuro-summary-pill">:17420</span>
+                  </span>
                 </div>
-              </div>
+                <div class="kuro-action-row">
+                  <button class="kuro-sub-btn full" id="btn-copy-mcp" type="button">复制 MCP JSON 配置</button>
+                </div>
+                <span class="pane-tip" id="mcp-copy-tip">本地 HTTP MCP 服务支持实时切换心情与气泡说话</span>
+              </section>
             </div>
           </div>
 
-          <footer class="popover-footer">
+          <footer class="kuro-footer">
             <span class="stage-status-line" id="stage-status-line"></span>
-            <span class="popover-hint">右键旋转 · 滚轮缩放</span>
+            <button class="kuro-quit-btn" id="btn-quit-app" type="button">退出</button>
           </footer>
         </aside>
       </div>
@@ -536,6 +681,7 @@ class MephistoApp {
       onDemoKey: () => { if (!this.privacyMode) this.audio.playEffect('keyboard'); },
       onDemoMouseClick: () => { if (!this.privacyMode) this.audio.playEffect('mouse'); },
       onPeripheralClick: () => this.showGearDwell(4200),
+      onContextMenu: () => { void this.setSettingsOpen(!this.settingsOpen); },
       onPeripheralDragStart: (clientX, clientY) => { void this.beginCustomWindowDrag('keyboard', clientX, clientY); },
       onCharacterDragStart: (clientX, clientY) => { void this.beginCustomWindowDrag('pet', clientX, clientY); },
       onEdgeDoubleClickReturn: () => { void this.returnFromEdgeDock(); },
@@ -554,6 +700,8 @@ class MephistoApp {
     this.scene3D.setCustomPeckKeys(this.customPeckKeys);
     this.scene3D.setCanvasTheme(this.canvasTheme);
     this.scene3D.setPupilRoundness(this.pupilRoundness);
+    this.scene3D.setEyeGazeMode(this.gazeMode);
+    this.scene3D.setLightweightMode(this.lightweightMode);
     this.applyAppearance();
     this.applyKeyboardPalette();
     (document.getElementById('pupil-roundness') as HTMLInputElement).value = String(
@@ -665,9 +813,9 @@ class MephistoApp {
   ): Promise<void> {
     if (!this.tauriWin) return;
     const { LogicalPosition } = await import('@tauri-apps/api/dpi');
-    const boundedStageX = clamp(stageX, mon.left, mon.right - PET_W);
-    const boundedStageY = clampPetWindowY(stageY, mon.top, mon.bottom);
-    const windowY = clamp(boundedStageY, mon.top, mon.bottom - DESKTOP_H);
+    const boundedStageX = clamp(stageX, mon.left, mon.right - this.petWidth);
+    const boundedStageY = this.clampPetWindowY(stageY, mon.top, mon.bottom);
+    const windowY = clamp(boundedStageY, mon.top, mon.bottom - this.desktopHeight);
     this.settingsStageOffsetY = boundedStageY - windowY;
     this.stageCardEl.style.marginTop = `${this.settingsStageOffsetY}px`;
     localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
@@ -682,13 +830,12 @@ class MephistoApp {
     this.isApplyingDragPos = true;
     const task = (async () => {
       try {
-        const { LogicalPosition } = await import('@tauri-apps/api/dpi');
-        const win = this.tauriWin;
-        while (win && this.pendingDragPos && this.dragMode !== 'none') {
+        const { invoke } = await import('@tauri-apps/api/core');
+        while (this.pendingDragPos && this.dragMode !== 'none') {
           const next = this.pendingDragPos;
           this.pendingDragPos = null;
           this.programmaticWindowOp = true;
-          await win.setPosition(new LogicalPosition(next.x, next.y));
+          await invoke('move_window_fast', { x: next.x, y: next.y });
         }
       } catch {
         /* Ignore transient move errors during fast drag. */
@@ -780,11 +927,11 @@ class MephistoApp {
     this.hoverActionHovered = false;
     this.clearGearDwell();
 
-    const fullDockX = side === 'left' ? mon.left : mon.right - PET_W;
-    const dockY = clampPetWindowY(targetY, mon.top, mon.bottom);
+    const fullDockX = side === 'left' ? mon.left : mon.right - this.petWidth;
+    const dockY = this.clampPetWindowY(targetY, mon.top, mon.bottom);
 
-    this.stageCardEl.style.width = `${PET_W}px`;
-    this.stageCardEl.style.height = `${EDGE_H}px`;
+    this.stageCardEl.style.width = `${this.petWidth}px`;
+    this.stageCardEl.style.height = `${this.petHeight}px`;
     this.scene3D.setEdgeDock(side);
     this.syncUIState();
 
@@ -850,8 +997,8 @@ class MephistoApp {
         const my = m.position.y / scale;
         const mw = m.size.width / scale;
         const mh = m.size.height / scale;
-        return stageX + PET_W * 0.5 >= mx && stageX + PET_W * 0.5 <= mx + mw &&
-               stageY + EDGE_H * 0.5 >= my && stageY + EDGE_H * 0.5 <= my + mh;
+        return stageX + this.petWidth * 0.5 >= mx && stageX + this.petWidth * 0.5 <= mx + mw &&
+               stageY + this.petHeight * 0.5 >= my && stageY + this.petHeight * 0.5 <= my + mh;
       }) ?? (await currentMonitor()) ?? monitors[0];
       const area = matched?.workArea ?? (matched ? { position: matched.position, size: matched.size } : null);
       const monLeft = area ? area.position.x / scale : 0;
@@ -859,15 +1006,15 @@ class MephistoApp {
       const monRight = area ? (area.position.x + area.size.width) / scale : 1920;
       const monBottom = area ? (area.position.y + area.size.height) / scale : 1080;
 
-      const targetX = clamp(stageX, monLeft, monRight - PET_W);
-      const targetY = clampPetWindowY(stageY, monTop, monBottom);
+      const targetX = clamp(stageX, monLeft, monRight - this.petWidth);
+      const targetY = this.clampPetWindowY(stageY, monTop, monBottom);
 
       // Keep the window size fixed while the camera glides back to the desktop pose.
       this.programmaticWindowOp = true;
       try {
         this.edgeDock = 'none';
-        this.stageCardEl.style.width = `${PET_W}px`;
-        this.stageCardEl.style.height = `${PET_H}px`;
+        this.stageCardEl.style.width = `${this.petWidth}px`;
+        this.stageCardEl.style.height = `${this.petHeight}px`;
         this.scene3D.setEdgeDock('none');
         this.syncUIState();
         await this.positionStageAt(targetX, targetY, { left: monLeft, top: monTop, right: monRight, bottom: monBottom });
@@ -882,34 +1029,42 @@ class MephistoApp {
   private syncAudioUI(): void {
     const singing = this.scene3D?.isSinging() ?? false;
     const masterOn = this.audio.isMasterEnabled();
+    const audible = masterOn && this.audio.getMasterVolume() > 0;
     const masterBtn = document.getElementById('btn-audio-master');
     if (masterBtn) {
       masterBtn.classList.toggle('active', masterOn);
-      masterBtn.textContent = masterOn ? '全部声音：开启' : '全部声音：关闭';
+      masterBtn.setAttribute('aria-checked', String(masterOn));
     }
-    const fixedLabels: Record<FixedAudioGroup, string> = {
-      keyboard: '按键音',
-      mouse: '鼠标音',
-      pet: '摸头音',
-      state: '状态特效',
-    };
+    const headerMuteBtn = document.getElementById('btn-header-mute');
+    if (headerMuteBtn) {
+      headerMuteBtn.classList.toggle('is-muted', !audible);
+      headerMuteBtn.setAttribute('aria-pressed', String(!audible));
+    }
+    const audioPill = document.getElementById('audio-summary-pill');
+    if (audioPill) {
+      audioPill.textContent = audible ? '已开启' : '已静音';
+    }
+    const volumeSlider = document.getElementById('master-volume') as HTMLInputElement | null;
+    const volumeReset = document.getElementById('master-volume-reset');
+    const volumePct = Math.round(this.audio.getMasterVolume() * 100);
+    if (volumeSlider) volumeSlider.value = String(volumePct);
+    if (volumeReset) volumeReset.textContent = `${volumePct}%`;
     for (const group of ['keyboard', 'mouse', 'pet', 'state'] as FixedAudioGroup[]) {
       const btn = document.querySelector<HTMLButtonElement>(`[data-fixed-audio-btn="${group}"]`);
       if (btn) {
         const on = this.audio.isFixedEnabled(group);
         btn.classList.toggle('active', masterOn && on);
+        btn.setAttribute('aria-checked', String(masterOn && on));
         btn.disabled = !masterOn;
-        btn.textContent = `${fixedLabels[group]}：${on ? '开' : '关'}`;
       }
     }
-    const customLabels: Record<AudioChannel, string> = { song: '歌声', caw: '双击叫声' };
     for (const channel of ['song', 'caw'] as AudioChannel[]) {
       const btn = document.querySelector<HTMLButtonElement>(`[data-custom-audio-btn="${channel}"]`);
       if (btn) {
         const on = this.audio.isEnabled(channel);
         btn.classList.toggle('active', masterOn && on);
+        btn.setAttribute('aria-checked', String(masterOn && on));
         btn.disabled = !masterOn || (channel === 'song' && singing);
-        btn.textContent = `${customLabels[channel]}：${on ? '开' : '关'}`;
       }
     }
     for (const channel of ['song', 'caw'] as AudioChannel[]) {
@@ -921,15 +1076,25 @@ class MephistoApp {
       if (clear) { clear.disabled = !clip || (channel === 'song' && singing); }
       if (info) info.textContent = clip
         ? `${clip.name} · ${clip.duration.toFixed(1)}s`
-        : channel === 'song' ? '默认：内置轻快旋律' : '默认：内置鸣叫声';
+        : this.audio.getDefaultAudioLabel(channel);
     }
     if (this.statusSummaryEl) this.updateStatusSummary();
   }
 
   private bindAudioControls(): void {
-    document.getElementById('btn-audio-master')?.addEventListener('click', () => {
-      this.audio.setMasterEnabled(!this.audio.isMasterEnabled());
+    const toggleMaster = () => {
+      if (this.audio.isMasterEnabled() && this.audio.getMasterVolume() === 0) {
+        this.audio.setMasterVolume(1);
+      } else {
+        this.audio.setMasterEnabled(!this.audio.isMasterEnabled());
+      }
+    };
+    document.getElementById('btn-audio-master')?.addEventListener('click', toggleMaster);
+    document.getElementById('btn-header-mute')?.addEventListener('click', toggleMaster);
+    document.getElementById('master-volume')?.addEventListener('input', (event) => {
+      this.audio.setMasterVolume(Number((event.target as HTMLInputElement).value) / 100);
     });
+    document.getElementById('master-volume-reset')?.addEventListener('click', () => this.audio.setMasterVolume(1));
     document.querySelectorAll<HTMLButtonElement>('[data-custom-audio-btn]').forEach(btn => {
       btn.addEventListener('click', () => {
         const channel = btn.dataset.customAudioBtn as AudioChannel;
@@ -990,6 +1155,55 @@ class MephistoApp {
     document.getElementById('btn-close-settings')!.addEventListener('click', () => {
       void this.setSettingsOpen(false);
     });
+    this.popoverEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // Collapsible cards inside KuroCat-style menu
+    document.querySelectorAll<HTMLButtonElement>('[data-collapse-toggle]').forEach((head) => {
+      head.addEventListener('click', () => {
+        const cardId = head.dataset.collapseToggle;
+        const card = document.querySelector<HTMLElement>(`[data-collapse-card="${cardId}"]`);
+        if (!card) return;
+        const collapsed = card.classList.toggle('is-collapsed');
+        head.setAttribute('aria-expanded', String(!collapsed));
+      });
+    });
+
+    // Escape closes settings when open
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this.settingsOpen && !this.isRecordingPeckKey) {
+        void this.setSettingsOpen(false);
+      }
+    });
+
+    document.getElementById('btn-reset-pos')?.addEventListener('click', async () => {
+      await this.returnFromEdgeDock();
+      if (this.isTauri) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('reset_window_center').catch(() => {});
+      }
+    });
+    document.getElementById('btn-copy-mcp')?.addEventListener('click', async () => {
+      const cfg = JSON.stringify({
+        mcpServers: {
+          'yaya-pet': { url: 'http://127.0.0.1:17420' },
+        },
+      }, null, 2);
+      const tip = document.getElementById('mcp-copy-tip');
+      try {
+        await navigator.clipboard.writeText(cfg);
+        if (tip) tip.textContent = '已复制 MCP 配置到剪贴板！';
+      } catch {
+        if (tip) tip.textContent = 'http://127.0.0.1:17420';
+      }
+    });
+    document.getElementById('btn-quit-app')?.addEventListener('click', async () => {
+      if (this.isTauri) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('quit_app').catch(() => {});
+      } else {
+        void this.setSettingsOpen(false);
+      }
+    });
 
     // Popover header dragging when open in Tauri
     document.getElementById('popover-header')!.addEventListener('mousedown', (e) => {
@@ -999,17 +1213,15 @@ class MephistoApp {
     });
 
     document.getElementById('act-auto')!.addEventListener('click', () => this.scene3D.resumeBehavior());
-    document.getElementById('act-sing')!.addEventListener('click', () => this.scene3D.requestSong());
-    document.getElementById('btn-open-lookbook')!.addEventListener('click', () => {
-      this.openLookbookModal('all');
-    });
 
     document.querySelectorAll<HTMLButtonElement>('[data-mephisto-eye]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.mephistoEye;
         if (mode === 'dark-ruby') {
           this.appearance = { ...this.appearance, scleraColor: '#e0364a', pupilColor: '#111015' };
-        } else if (mode === 'dark-crimson' || mode === 'white-crimson') {
+        } else if (mode === 'dark-crimson') {
+          this.appearance = { ...this.appearance, scleraColor: '#eceae4', pupilColor: '#8e1628' };
+        } else if (mode === 'white-crimson') {
           this.appearance = { ...this.appearance, scleraColor: '#f5f6fa', pupilColor: '#7f1328' };
         } else if (mode === 'white-ruby') {
           this.appearance = { ...this.appearance, scleraColor: '#f5f6fa', pupilColor: '#e0364a' };
@@ -1035,9 +1247,39 @@ class MephistoApp {
     });
 
     document.getElementById('pupil-roundness')!.addEventListener('input', (event) => {
-      this.pupilRoundness = Number((event.target as HTMLInputElement).value) / 100;
+      const val = Number((event.target as HTMLInputElement).value);
+      this.pupilRoundness = val / 100;
+      const pill = document.getElementById('pupil-value');
+      if (pill) pill.textContent = `${Math.round(val)}%`;
       this.scene3D.setPupilRoundness(this.pupilRoundness);
       this.savePreferences();
+    });
+
+    document.getElementById('pet-scale')?.addEventListener('input', (event) => {
+      const value = Math.round(Number((event.target as HTMLInputElement).value));
+      const pill = document.getElementById('pet-scale-reset');
+      if (pill) pill.textContent = `${value}%`;
+    });
+    document.getElementById('pet-scale')?.addEventListener('change', (event) => {
+      this.commitPetScale(Number((event.target as HTMLInputElement).value) / 100);
+    });
+    document.getElementById('pet-scale-reset')?.addEventListener('click', () => {
+      this.commitPetScale(1);
+    });
+    document.getElementById('pet-opacity')?.addEventListener('input', (event) => {
+      this.petOpacity = clamp(Number((event.target as HTMLInputElement).value) / 100, 0.2, 1);
+      this.syncUIState();
+    });
+    document.getElementById('pet-opacity-reset')?.addEventListener('click', () => {
+      this.petOpacity = 1;
+      this.syncUIState();
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-gaze-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        this.gazeMode = button.dataset.gazeMode === 'direct' ? 'direct' : 'screen';
+        this.scene3D.setEyeGazeMode(this.gazeMode);
+        this.syncUIState();
+      });
     });
 
     // Tabs inside popover
@@ -1116,13 +1358,6 @@ class MephistoApp {
       this.syncUIState();
     });
 
-    // Header tools inside popover
-    document.getElementById('btn-auto-demo')!.addEventListener('click', () => {
-      this.autoDemo = !this.autoDemo;
-      this.scene3D.setAutoDemo(this.autoDemo);
-      this.syncUIState();
-    });
-
     document.getElementById('btn-privacy-bubbles')!.addEventListener('click', () => {
       this.showKeyBubbles = !this.showKeyBubbles;
       this.scene3D.setShowKeyBubbles(this.showKeyBubbles);
@@ -1139,10 +1374,6 @@ class MephistoApp {
       });
     });
 
-    document.getElementById('btn-reset-cam')!.addEventListener('click', () => {
-      this.scene3D.resetCamera();
-    });
-
     const triggerCawAction = () => {
       this.scene3D.triggerCaw();
     };
@@ -1150,7 +1381,7 @@ class MephistoApp {
     document.getElementById('btn-caw-chirp')?.addEventListener('click', triggerCawAction);
     document.getElementById('btn-song-sing')?.addEventListener('click', () => this.scene3D.requestSong());
 
-    document.getElementById('act-pet')!.addEventListener('click', () => {
+    document.getElementById('act-pet')?.addEventListener('click', () => {
       this.scene3D.triggerPetBurst();
     });
 
@@ -1187,6 +1418,25 @@ class MephistoApp {
       }
     });
 
+    document.getElementById('btn-lightweight-mode')!.addEventListener('click', () => {
+      this.lightweightMode = !this.lightweightMode;
+      this.scene3D.setLightweightMode(this.lightweightMode);
+      this.syncUIState();
+    });
+
+    document.getElementById('btn-always-on-top')?.addEventListener('click', () => {
+      if (!this.isTauri) return;
+      this.alwaysOnTop = !this.alwaysOnTop;
+      this.syncUIState();
+      void this.refreshWindowTopmost();
+    });
+    document.getElementById('btn-yield-fullscreen')?.addEventListener('click', () => {
+      if (!this.isTauri) return;
+      this.yieldFullscreen = !this.yieldFullscreen;
+      this.syncUIState();
+      void this.refreshWindowTopmost();
+    });
+
     document.getElementById('btn-autostart')!.addEventListener('click', async () => {
       if (!this.isTauri || this.autostartBusy) return;
       this.autostartBusy = true;
@@ -1211,6 +1461,71 @@ class MephistoApp {
     return task;
   }
 
+  private commitPetScale(value: number): void {
+    const nextScale = clamp(value, 0.2, 1.5);
+    // Serialize native resizes so a second commit cannot restore stale bounds.
+    this.scaleChangeTask = this.scaleChangeTask.then(() => this.applyPetScale(nextScale))
+      .catch(error => console.warn('Unable to resize the pet window:', error));
+  }
+
+  private async applyPetScale(nextScale: number): Promise<void> {
+    if (nextScale === this.petScale) { this.syncUIState(); return; }
+    const oldScale = this.petScale;
+    const oldWidth = this.petWidth;
+    const oldHeight = this.petHeight;
+    const win = this.tauriWin;
+    if (this.isTauri && win) {
+      const { currentMonitor, availableMonitors } = await import('@tauri-apps/api/window');
+      const { invoke } = await import('@tauri-apps/api/core');
+      const { LogicalPosition } = await import('@tauri-apps/api/dpi');
+      const [pos, dpi, monitors] = await Promise.all([win.outerPosition(), win.scaleFactor(), availableMonitors()]);
+      const oldX = pos.x / dpi + POPOVER_W;
+      const oldY = pos.y / dpi + this.settingsStageOffsetY;
+      const cx = (oldX + oldWidth / 2) * dpi;
+      const cy = (oldY + oldHeight / 2) * dpi;
+      const monitor = monitors.find(m => cx >= m.position.x && cx < m.position.x + m.size.width &&
+        cy >= m.position.y && cy < m.position.y + m.size.height) ?? await currentMonitor();
+      if (!monitor) return;
+      const area = monitor.workArea ?? { position: monitor.position, size: monitor.size };
+      const left = area.position.x / dpi;
+      const top = area.position.y / dpi;
+      const right = (area.position.x + area.size.width) / dpi;
+      const bottom = (area.position.y + area.size.height) / dpi;
+      this.programmaticWindowOp = true;
+      this.petScale = nextScale;
+      try {
+        // Match KuroCat: keep the bottom-right anchor, or the docked screen edge.
+        const requestedX = this.edgeDock === 'left' ? left : this.edgeDock === 'right'
+          ? right - this.petWidth : oldX + oldWidth - this.petWidth;
+        const requestedY = oldY + (oldHeight - this.petHeight) * (this.edgeDock === 'none' ? 1 : 0.5);
+        const stageX = clamp(requestedX, left, right - this.petWidth);
+        const stageY = this.clampPetWindowY(requestedY, top, bottom);
+        const windowY = clamp(stageY, top, bottom - this.desktopHeight);
+        try {
+          await invoke('set_window_bounds', {
+            x: Math.round(stageX - POPOVER_W), y: Math.round(windowY),
+            width: this.desktopWidth, height: this.desktopHeight,
+          });
+        } catch {
+          await this.resizeTauriWindowSafely(win, this.desktopWidth, this.desktopHeight);
+          await win.setPosition(new LogicalPosition(Math.round(stageX - POPOVER_W), Math.round(windowY)));
+        }
+        this.settingsStageOffsetY = stageY - windowY;
+        localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
+      } catch (error) {
+        this.petScale = oldScale;
+        throw error;
+      } finally {
+        window.setTimeout(() => { this.programmaticWindowOp = false; }, 160);
+      }
+    } else {
+      this.petScale = nextScale;
+    }
+    this.syncUIState();
+    this.scene3D.resizeNow();
+    this.updateHoverAnchors();
+  }
+
   private async applySettingsOpen(open: boolean): Promise<void> {
     if (this.edgeDock !== 'none' && open) {
       await this.returnFromEdgeDock();
@@ -1228,7 +1543,7 @@ class MephistoApp {
       const monLeft = work ? work.position.x / scale : 0;
       const monRight = work ? (work.position.x + work.size.width) / scale : 1920;
       const stageX = pos.x / scale + POPOVER_W;
-      const roomRight = monRight - (stageX + PET_W + POPOVER_W);
+      const roomRight = monRight - (stageX + this.petWidth + POPOVER_W);
       const roomLeft = stageX - POPOVER_W - monLeft;
       this.popoverSide = roomRight >= 0 || roomRight >= roomLeft ? 'right' : 'left';
       await win.setIgnoreCursorEvents(false);
@@ -1254,8 +1569,8 @@ class MephistoApp {
         const my = m.position.y / scale;
         const mw = m.size.width / scale;
         const mh = m.size.height / scale;
-        return stageX + PET_W * 0.5 >= mx && stageX + PET_W * 0.5 <= mx + mw &&
-               stageY + EDGE_H * 0.5 >= my && stageY + EDGE_H * 0.5 <= my + mh;
+        return stageX + this.petWidth * 0.5 >= mx && stageX + this.petWidth * 0.5 <= mx + mw &&
+               stageY + this.petHeight * 0.5 >= my && stageY + this.petHeight * 0.5 <= my + mh;
       }) ?? (await currentMonitor()) ?? monitors[0];
       const area = matched?.workArea ?? (matched ? { position: matched.position, size: matched.size } : null);
       const monLeft = area ? area.position.x / scale : 0;
@@ -1264,8 +1579,8 @@ class MephistoApp {
       const monBottom = area ? (area.position.y + area.size.height) / scale : 1080;
       const nextX = this.edgeDock === 'left'
         ? monLeft + 48
-        : monRight - PET_W - 48;
-      const nextY = clampPetWindowY(stageY, monTop, monBottom);
+        : monRight - this.petWidth - 48;
+      const nextY = this.clampPetWindowY(stageY, monTop, monBottom);
       await this.applyEdgeDock('none', nextX, nextY);
     } else {
       await this.applyEdgeDock('none');
@@ -1282,8 +1597,8 @@ class MephistoApp {
       this.clearGearDwell();
     }
 
-    const petW = PET_W;
-    const petH = dock === 'none' ? PET_H : EDGE_H;
+    const petW = this.petWidth;
+    const petH = this.petHeight;
     this.stageCardEl.style.width = `${petW}px`;
     this.stageCardEl.style.height = `${petH}px`;
 
@@ -1301,7 +1616,7 @@ class MephistoApp {
           const matched = monitors.find((m) => {
             const p = m.position;
             const s = m.size;
-            const cx = (targetX + PET_W / 2) * scale;
+            const cx = (targetX + this.petWidth / 2) * scale;
             const cy = (targetY + petH / 2) * scale;
             return cx >= p.x && cx <= p.x + s.width && cy >= p.y && cy <= p.y + s.height;
           }) ?? (await currentMonitor()) ?? monitors[0];
@@ -1335,8 +1650,8 @@ class MephistoApp {
       const winX = pos.x / scale;
       const winY = pos.y / scale;
 
-      const petW = PET_W;
-      const petH = this.edgeDock === 'none' ? PET_H : EDGE_H;
+      const petW = this.petWidth;
+      const petH = this.petHeight;
       const petLeft = winX + POPOVER_W;
       const petRight = petLeft + petW;
       const petCenterX = petLeft + petW * 0.5;
@@ -1359,8 +1674,8 @@ class MephistoApp {
       const monRight = (area.position.x + area.size.width) / scale;
       const monBottom = (area.position.y + area.size.height) / scale;
 
-      const boundedY = clampPetWindowY(stageY, monTop, monBottom);
-      const boundedWindowY = clamp(boundedY, monTop, monBottom - DESKTOP_H);
+      const boundedY = this.clampPetWindowY(stageY, monTop, monBottom);
+      const boundedWindowY = clamp(boundedY, monTop, monBottom - this.desktopHeight);
       if (Math.abs(boundedWindowY - winY) > 1 || Math.abs(boundedY - stageY) > 1) {
         this.programmaticWindowOp = true;
         try {
@@ -1374,30 +1689,30 @@ class MephistoApp {
       if (this.edgeDock === 'none') {
         if (this.settingsOpen) return;
         if (petLeft + 95 <= monLeft + 24 || this.lastScreenMouseNx <= -0.96) {
-          const snapY = clampPetWindowY(stageY, monTop, monBottom);
+          const snapY = this.clampPetWindowY(stageY, monTop, monBottom);
           await this.applyEdgeDock('left', monLeft, snapY);
         } else if (petRight - 95 >= monRight - 24 || this.lastScreenMouseNx >= 0.96) {
-          const snapY = clampPetWindowY(stageY, monTop, monBottom);
-          await this.applyEdgeDock('right', monRight - PET_W, snapY);
+          const snapY = this.clampPetWindowY(stageY, monTop, monBottom);
+          await this.applyEdgeDock('right', monRight - this.petWidth, snapY);
         }
       } else if (this.edgeDock === 'left') {
         if (petLeft > monLeft + 46) {
-          const nextPetX = clamp(petLeft, monLeft + 44, monRight - PET_W - 24);
-          const nextY = clampPetWindowY(stageY, monTop, monBottom);
+          const nextPetX = clamp(petLeft, monLeft + 44, monRight - this.petWidth - 24);
+          const nextY = this.clampPetWindowY(stageY, monTop, monBottom);
           await this.applyEdgeDock('none', nextPetX, nextY);
         } else if (Math.abs(petLeft - monLeft) > 2 && !this.edgePullActive) {
-          const snapY = clampPetWindowY(stageY, monTop, monBottom);
+          const snapY = this.clampPetWindowY(stageY, monTop, monBottom);
           await this.applyEdgeDock('left', monLeft, snapY);
         }
       } else if (this.edgeDock === 'right') {
         if (petRight < monRight - 46) {
-          const nextPetX = clamp(petRight - PET_W, monLeft + 24, monRight - PET_W - 44);
-          const nextY = clampPetWindowY(stageY, monTop, monBottom);
+          const nextPetX = clamp(petRight - this.petWidth, monLeft + 24, monRight - this.petWidth - 44);
+          const nextY = this.clampPetWindowY(stageY, monTop, monBottom);
           await this.applyEdgeDock('none', nextPetX, nextY);
         } else if (!this.edgePullActive) {
-          const expectedX = monRight - PET_W;
+          const expectedX = monRight - this.petWidth;
           if (Math.abs(petLeft - expectedX) > 2) {
-            const snapY = clampPetWindowY(stageY, monTop, monBottom);
+            const snapY = this.clampPetWindowY(stageY, monTop, monBottom);
             await this.applyEdgeDock('right', expectedX, snapY);
           }
         }
@@ -1504,7 +1819,7 @@ class MephistoApp {
 
   private getKeyboardAccentHex(): string {
     if (this.keyboardColorMode === 'follow') return this.getFollowAccentHex();
-    return this.keycapTheme === 'retro' ? '#ea862c' : '#d62840';
+    return this.keycapTheme === 'retro' ? '#ea862c' : '#b02334';
   }
 
   private applyMicColor(): void {
@@ -1515,7 +1830,7 @@ class MephistoApp {
   }
 
   private getFollowAccentHex(): string {
-    if (this.appearance.preset === 'mephisto-dark') return '#d62840';
+    if (this.appearance.preset === 'mephisto-dark') return '#b02334';
     if (this.appearance.preset === 'mephisto-white') return '#e66b93';
     const clean = this.appearance.featherColor.replace('#', '');
     const num = Number.parseInt(clean, 16);
@@ -1555,10 +1870,14 @@ class MephistoApp {
   private syncUIState(): void {
     this.savePreferences();
 
-    const petW = PET_W;
-    const petH = this.edgeDock === 'none' ? PET_H : EDGE_H;
+    const petW = this.petWidth;
+    const petH = this.petHeight;
     this.stageCardEl.style.width = `${petW}px`;
     this.stageCardEl.style.height = `${petH}px`;
+    this.stageCardEl.style.opacity = String(this.petOpacity);
+    this.workspaceEl.style.setProperty('--pet-width', `${petW}px`);
+    this.workspaceEl.style.setProperty('--desktop-width', `${this.desktopWidth}px`);
+    this.workspaceEl.style.setProperty('--desktop-height', `${this.desktopHeight}px`);
     this.stageCardEl.style.marginTop = this.isTauri ? `${this.settingsStageOffsetY}px` : '0px';
 
     const docked = this.edgeDock !== 'none';
@@ -1585,6 +1904,33 @@ class MephistoApp {
     });
 
     this.renderPresetList();
+    const presetCountEl = document.getElementById('preset-count');
+    if (presetCountEl) presetCountEl.textContent = String(this.presets.length);
+    const activePreset = this.presets.find(p => p.id === this.activePresetId);
+    const titleEl = document.getElementById('popover-title');
+    if (titleEl) titleEl.textContent = `🐦‍⬛ 鸦鸦桌宠 · ${activePreset?.name ?? '自定义'}`;
+    const pupilValEl = document.getElementById('pupil-value');
+    if (pupilValEl) pupilValEl.textContent = `${Math.round(this.pupilRoundness * 100)}%`;
+    for (const [id, value] of [['pet-scale', Math.round(this.petScale * 100)], ['pet-opacity', Math.round(this.petOpacity * 100)]] as const) {
+      const slider = document.getElementById(id) as HTMLInputElement | null;
+      const reset = document.getElementById(`${id}-reset`);
+      if (slider) slider.value = String(value);
+      if (reset) reset.textContent = `${value}%`;
+    }
+    document.querySelectorAll<HTMLButtonElement>('[data-gaze-mode]').forEach(button => {
+      button.classList.toggle('active', button.dataset.gazeMode === this.gazeMode);
+    });
+    const kbSummaryEl = document.getElementById('kb-summary-pill');
+    if (kbSummaryEl) kbSummaryEl.textContent = LAYOUT_LABELS[this.layoutId];
+    const peckSummaryEl = document.getElementById('peck-summary-pill');
+    if (peckSummaryEl) {
+      peckSummaryEl.textContent = this.peckMode === 'nearby' ? '就近随机' : this.peckMode === 'custom' ? '自定义' : '已关闭';
+    }
+    const privSummaryEl = document.getElementById('privacy-summary-pill');
+    if (privSummaryEl) {
+      privSummaryEl.textContent = this.autoPasswordPrivacy ? '防偷窥开' : '防偷窥关';
+    }
+
     document.querySelectorAll<HTMLButtonElement>('[data-tuft]').forEach((b) => {
       b.classList.toggle('active', b.dataset.tuft === this.appearance.tuftStyle);
     });
@@ -1592,9 +1938,10 @@ class MephistoApp {
       b.classList.toggle('active', b.dataset.tail === this.appearance.tailStyle);
     });
 
+    const mephEyeRow = document.getElementById('mephisto-eye-row');
     const mephEyeBox = document.getElementById('mephisto-eye-presets')!;
     const isMephisto = this.isMephisto();
-    mephEyeBox.classList.toggle('hidden', !isMephisto);
+    mephEyeRow?.classList.toggle('hidden', !isMephisto);
     mephEyeBox.querySelectorAll<HTMLButtonElement>('[data-mephisto-eye]').forEach((b) => {
       const m = b.dataset.mephistoEye!;
       const showForDark = this.appearance.preset === 'mephisto-dark' && (m === 'dark-ruby' || m === 'dark-crimson');
@@ -1604,7 +1951,7 @@ class MephistoApp {
       const pc = this.appearance.pupilColor.toLowerCase();
       const active =
         (m === 'dark-ruby' && sc === '#e0364a' && pc === '#111015') ||
-        ((m === 'dark-crimson' || m === 'white-crimson') && sc === '#f5f6fa' && pc === '#7f1328') ||
+        ((m === 'dark-crimson' || m === 'white-crimson') && (sc === '#f5f6fa' || sc === '#eceae4') && (pc === '#7f1328' || pc === '#8e1628')) ||
         (m === 'white-ruby' && sc === '#f5f6fa' && pc === '#e0364a');
       b.classList.toggle('active', active);
     });
@@ -1628,20 +1975,33 @@ class MephistoApp {
     document.querySelectorAll<HTMLButtonElement>('[data-state3d]').forEach((b) => {
       b.classList.toggle('active', this.previewLocked && b.dataset.state3d === this.previewBehavior);
     });
-    document.getElementById('btn-auto-demo')!.classList.toggle('active', this.autoDemo);
     const autostartBtn = document.getElementById('btn-autostart') as HTMLButtonElement;
     autostartBtn.disabled = !this.isTauri || this.autostartBusy;
     autostartBtn.classList.toggle('active', this.autostartEnabled);
-    autostartBtn.textContent = this.isTauri
-      ? `开机自启：${this.autostartEnabled ? '开启' : '关闭'}`
-      : '开机自启仅桌面版可用';
+    autostartBtn.setAttribute('aria-checked', String(this.autostartEnabled));
+    const autostartLbl = document.getElementById('autostart-label');
+    if (autostartLbl) {
+      autostartLbl.textContent = this.isTauri ? '开机自动启动' : '开机自启（仅桌面版可用）';
+    }
+
     const privBtn = document.getElementById('btn-privacy-toggle')!;
     privBtn.classList.toggle('active', this.autoPasswordPrivacy);
-    privBtn.textContent = `输入密码时捂眼：${this.autoPasswordPrivacy ? '开启' : '关闭'}`;
+    privBtn.setAttribute('aria-checked', String(this.autoPasswordPrivacy));
+
+    const lightBtn = document.getElementById('btn-lightweight-mode')!;
+    lightBtn.classList.toggle('active', this.lightweightMode);
+    lightBtn.setAttribute('aria-checked', String(this.lightweightMode));
+    for (const [id, enabled] of [['btn-always-on-top', this.alwaysOnTop], ['btn-yield-fullscreen', this.yieldFullscreen]] as const) {
+      const button = document.getElementById(id) as HTMLButtonElement | null;
+      if (!button) continue;
+      button.disabled = !this.isTauri;
+      button.classList.toggle('active', enabled);
+      button.setAttribute('aria-checked', String(enabled));
+    }
 
     const privBubBtn = document.getElementById('btn-privacy-bubbles')!;
     privBubBtn.classList.toggle('active', this.showKeyBubbles);
-    privBubBtn.textContent = `悬浮按键气泡：${this.showKeyBubbles ? '开启' : '关闭'}`;
+    privBubBtn.setAttribute('aria-checked', String(this.showKeyBubbles));
 
     document.querySelectorAll<HTMLButtonElement>('[data-bubble-theme]').forEach((b) => {
       b.classList.toggle('active', b.dataset.bubbleTheme === this.bubbleTheme);
@@ -1672,6 +2032,17 @@ class MephistoApp {
             builtIn: true,
             appearance: {
               ...p.appearance,
+              ...(p.id === 'mephisto-white' ? {
+                featherColor: PRESET_APPEARANCES['mephisto-white'].featherColor,
+                wingColor: PRESET_APPEARANCES['mephisto-white'].wingColor,
+                tuftColor: PRESET_APPEARANCES['mephisto-white'].tuftColor,
+                tailColor: PRESET_APPEARANCES['mephisto-white'].tailColor,
+              } : {
+                featherColor: PRESET_APPEARANCES['mephisto-dark'].featherColor,
+                wingColor: PRESET_APPEARANCES['mephisto-dark'].wingColor,
+                tuftColor: PRESET_APPEARANCES['mephisto-dark'].tuftColor,
+                tailColor: PRESET_APPEARANCES['mephisto-dark'].tailColor,
+              }),
               scleraColor: '#f5f6fa',
               pupilColor: '#7f1328',
             },
@@ -1696,6 +2067,11 @@ class MephistoApp {
       if (typeof data.pupilRoundness === 'number' && Number.isFinite(data.pupilRoundness)) {
         this.pupilRoundness = Math.max(0, Math.min(1, data.pupilRoundness));
       }
+      if (typeof data.petScale === 'number' && Number.isFinite(data.petScale)) this.petScale = clamp(data.petScale, 0.2, 1.5);
+      if (typeof data.petOpacity === 'number' && Number.isFinite(data.petOpacity)) this.petOpacity = clamp(data.petOpacity, 0.2, 1);
+      if (data.gazeMode === 'screen' || data.gazeMode === 'direct') this.gazeMode = data.gazeMode;
+      if (typeof data.alwaysOnTop === 'boolean') this.alwaysOnTop = data.alwaysOnTop;
+      if (typeof data.yieldFullscreen === 'boolean') this.yieldFullscreen = data.yieldFullscreen;
       if (['light', 'dark'].includes(data.canvasTheme)) this.canvasTheme = data.canvasTheme;
       if (['65', '98', '108', 'macbook'].includes(data.layoutId)) this.layoutId = data.layoutId;
       if (['viewer', 'mephisto'].includes(data.orientation)) this.orientation = data.orientation;
@@ -1707,6 +2083,7 @@ class MephistoApp {
       if (typeof data.showKeyBubbles === 'boolean') this.showKeyBubbles = data.showKeyBubbles;
       if (data.bubbleTheme === 'light' || data.bubbleTheme === 'dark') this.bubbleTheme = data.bubbleTheme;
       if (typeof data.autoPasswordPrivacy === 'boolean') this.autoPasswordPrivacy = data.autoPasswordPrivacy;
+      if (typeof data.lightweightMode === 'boolean') this.lightweightMode = data.lightweightMode;
       if (Array.isArray(data.customPeckKeys)) this.customPeckKeys = [...new Set<string>(
         data.customPeckKeys.filter((key: unknown) => typeof key === 'string' && key.length < 40)
       )].slice(0, 3);
@@ -1717,6 +2094,8 @@ class MephistoApp {
     try {
       localStorage.setItem('mephisto.preferences.v2', JSON.stringify({
         appearance: this.appearance, pupilRoundness: this.pupilRoundness,
+        petScale: this.petScale, petOpacity: this.petOpacity, gazeMode: this.gazeMode,
+        alwaysOnTop: this.alwaysOnTop, yieldFullscreen: this.yieldFullscreen,
         canvasTheme: this.canvasTheme, layoutId: this.layoutId,
         orientation: this.orientation, keycapTheme: this.keycapTheme,
         keyboardColorMode: this.keyboardColorMode, keyboardVariant: this.keyboardVariant,
@@ -1724,7 +2103,7 @@ class MephistoApp {
         presets: this.presets, activePresetId: this.activePresetId,
         peckMode: this.peckMode, showKeyBubbles: this.showKeyBubbles,
         bubbleTheme: this.bubbleTheme,
-        autoPasswordPrivacy: this.autoPasswordPrivacy, customPeckKeys: this.customPeckKeys,
+        autoPasswordPrivacy: this.autoPasswordPrivacy, lightweightMode: this.lightweightMode, customPeckKeys: this.customPeckKeys,
       }));
     } catch { /* A full storage quota must not interrupt pet interaction. */ }
   }
@@ -1834,9 +2213,16 @@ class MephistoApp {
     if (payload.pressed && !this.privacyMode && this.scene3D.canMirrorInput()) this.audio.playEffect('keyboard');
   }
 
-  private dispatchMouseMove(payload: MouseEventPayload): void {
+  private dispatchMouseMove(payload: MouseEventPayload & { clientX?: number; clientY?: number }): void {
     this.lastScreenMouseNx = payload.nx;
-    this.scene3D.handleMouseMove(payload.nx, payload.ny);
+    const rect = this.stageCardEl.getBoundingClientRect();
+    const localNx = typeof payload.clientX === 'number'
+      ? clamp((payload.clientX - rect.left - rect.width * 0.5) / Math.max(1, rect.width * 0.5), -1, 1)
+      : payload.nx;
+    const localNy = typeof payload.clientY === 'number'
+      ? clamp((payload.clientY - rect.top - rect.height * 0.43) / Math.max(1, rect.height * 0.5), -1, 1)
+      : payload.ny;
+    this.scene3D.handleMouseMove(payload.nx, payload.ny, localNx, localNy);
   }
 
   private dispatchMouseClick(payload: MouseClickPayload): void {
@@ -1880,7 +2266,7 @@ class MephistoApp {
       if (this.nativeInputReady) return;
       const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
       const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
-      this.dispatchMouseMove({ nx, ny });
+      this.dispatchMouseMove({ nx, ny, clientX: e.clientX, clientY: e.clientY });
       const onActionBtn = Boolean((e.target as Element)?.closest('#btn-settings-gear'));
       const hit = this.scene3D.hitsDesktopContent(e.clientX, e.clientY);
       this.updateHoverAction(hit || onActionBtn);
@@ -1924,6 +2310,29 @@ class MephistoApp {
     });
   }
 
+  private async refreshWindowTopmost(): Promise<void> {
+    if (!this.tauriWin || this.checkingFullscreen) return;
+    this.checkingFullscreen = true;
+    const message = document.getElementById('window-behavior-message');
+    try {
+      let fullscreen = false;
+      if (this.alwaysOnTop && this.yieldFullscreen) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        fullscreen = await invoke<boolean>('foreground_fullscreen');
+      }
+      const shouldTop = this.alwaysOnTop && !fullscreen;
+      if (shouldTop !== this.appliedAlwaysOnTop) {
+        await this.tauriWin.setAlwaysOnTop(shouldTop);
+        this.appliedAlwaysOnTop = shouldTop;
+      }
+      if (message) message.textContent = fullscreen ? '全屏应用运行中，鸦鸦已退让' : '';
+    } catch {
+      if (message) message.textContent = '窗口设置未能应用，请重试';
+    } finally {
+      this.checkingFullscreen = false;
+    }
+  }
+
   private async initTauriBridge(): Promise<void> {
     try {
       const { listen } = await import('@tauri-apps/api/event');
@@ -1931,6 +2340,8 @@ class MephistoApp {
       const { invoke } = await import('@tauri-apps/api/core');
       const win = getCurrentWindow();
       this.tauriWin = win;
+      void this.refreshWindowTopmost();
+      window.setInterval(() => { void this.refreshWindowTopmost(); }, 1000);
 
       // Alt+drag fallback anywhere on stage
       this.stageCardEl.addEventListener('mousedown', (e) => {
@@ -1969,15 +2380,21 @@ class MephistoApp {
             const hasRightNeighbor = this.dragMonitors.some((m) =>
               Math.abs(m.left - mon.right) < 40 && screenY >= m.top && screenY <= m.bottom
             );
-            // The stage begins 400px inside the permanently sized transparent window.
-            if (!hasLeftNeighbor && (nextWinX + POPOVER_W + 105 <= mon.left + 22 || screenX <= mon.left + 16)) {
-              void this.enterMagneticEdgeDock('left', nextStageY, mon);
-              return;
+            // Live KuroCat-style Edge-Peek preview while dragging; snaps cleanly on release instead of hijacking mid-drag.
+            let nextPreview: EdgeDockSide = 'none';
+            if (!hasLeftNeighbor && (nextWinX + POPOVER_W + 105 <= mon.left + 22 || screenX <= mon.left + 20)) {
+              nextPreview = 'left';
+            } else if (!hasRightNeighbor && (nextWinX + POPOVER_W + 255 >= mon.right - 22 || screenX >= mon.right - 20)) {
+              nextPreview = 'right';
             }
-            if (!hasRightNeighbor && (nextWinX + POPOVER_W + 255 >= mon.right - 22 || screenX >= mon.right - 16)) {
-              void this.enterMagneticEdgeDock('right', nextStageY, mon);
-              return;
-            }
+            this.edgeDockPreview = nextPreview;
+            this.edgeDockPreviewY = nextStageY;
+            this.edgeDockPreviewMon = nextPreview !== 'none' ? mon : null;
+            this.scene3D.setEdgeDockPreview(nextPreview);
+          } else if (this.edgeDockPreview !== 'none') {
+            this.edgeDockPreview = 'none';
+            this.edgeDockPreviewMon = null;
+            this.scene3D.setEdgeDockPreview('none');
           }
 
           if (this.dragMode === 'pet') {
@@ -1991,12 +2408,12 @@ class MephistoApp {
             this.scene3D.applyExternalCharacterDrag(dx, dy, dt);
           }
 
-          const stageY = mon ? clampPetWindowY(nextStageY, mon.top, mon.bottom) : nextStageY;
-          const windowY = mon ? clamp(stageY, mon.top, mon.bottom - DESKTOP_H) : stageY - this.settingsStageOffsetY;
+          const stageY = mon ? this.clampPetWindowY(nextStageY, mon.top, mon.bottom) : nextStageY;
+          const windowY = mon ? clamp(stageY, mon.top, mon.bottom - this.desktopHeight) : stageY - this.settingsStageOffsetY;
           this.settingsStageOffsetY = stageY - windowY;
           this.stageCardEl.style.marginTop = `${this.settingsStageOffsetY}px`;
           this.scheduleDragWindowPosition(
-            mon ? clamp(nextWinX, mon.left - POPOVER_W, mon.right - PET_W - POPOVER_W) : nextWinX,
+            mon ? clamp(nextWinX, mon.left - POPOVER_W, mon.right - this.petWidth - POPOVER_W) : nextWinX,
             windowY
           );
           if (this.nativeIgnoreCursor) {
@@ -2022,13 +2439,24 @@ class MephistoApp {
           this.isLeftMouseHeld = ev.payload.pressed;
           if (!ev.payload.pressed && this.dragMode !== 'none') {
             const prevMode = this.dragMode;
-            this.dragMode = 'none';
-            this.pendingDragPos = null;
-            localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
-            if (prevMode === 'pet') {
-              this.scene3D.finishExternalCharacterDrag();
+            const previewSide = this.edgeDockPreview;
+            const previewY = this.edgeDockPreviewY;
+            const previewMon = this.edgeDockPreviewMon;
+            this.edgeDockPreview = 'none';
+            this.edgeDockPreviewMon = null;
+            this.scene3D.setEdgeDockPreview('none');
+
+            if (previewSide !== 'none' && previewMon && this.edgeDock === 'none' && !this.settingsOpen) {
+              void this.enterMagneticEdgeDock(previewSide, previewY, previewMon);
+            } else {
+              this.dragMode = 'none';
+              this.pendingDragPos = null;
+              localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
+              if (prevMode === 'pet') {
+                this.scene3D.finishExternalCharacterDrag();
+              }
+              if (prevMode !== 'edge') window.setTimeout(() => void this.settleWindowPositionAfterDrag(), 40);
             }
-            if (prevMode !== 'edge') window.setTimeout(() => void this.settleWindowPositionAfterDrag(), 40);
           }
         }
         this.dispatchMouseClick(ev.payload);
@@ -2077,8 +2505,8 @@ class MephistoApp {
         const requestedStageY = pos.y / scale + savedOffsetY;
         const monitors = await availableMonitors();
         const matched = monitors.find((m) => {
-          const x = (requestedStageX + PET_W / 2) * scale;
-          const y = (requestedStageY + PET_H / 2) * scale;
+          const x = (requestedStageX + this.petWidth / 2) * scale;
+          const y = (requestedStageY + this.petHeight / 2) * scale;
           return x >= m.position.x && x <= m.position.x + m.size.width &&
             y >= m.position.y && y <= m.position.y + m.size.height;
         }) ?? (await currentMonitor()) ?? monitors[0];
@@ -2087,18 +2515,18 @@ class MephistoApp {
         const monTop = area ? area.position.y / scale : 0;
         const monRight = area ? (area.position.x + area.size.width) / scale : 1920;
         const monBottom = area ? (area.position.y + area.size.height) / scale : 1080;
-        const stageX = clamp(requestedStageX, monLeft, monRight - PET_W);
-        const stageY = clampPetWindowY(requestedStageY, monTop, monBottom);
-        const windowY = clamp(stageY, monTop, monBottom - DESKTOP_H);
+        const stageX = clamp(requestedStageX, monLeft, monRight - this.petWidth);
+        const stageY = this.clampPetWindowY(requestedStageY, monTop, monBottom);
+        const windowY = clamp(stageY, monTop, monBottom - this.desktopHeight);
         this.settingsStageOffsetY = stageY - windowY;
         this.syncUIState();
         try {
           await invoke('set_window_bounds', {
             x: Math.round(stageX - POPOVER_W), y: Math.round(windowY),
-            width: DESKTOP_W, height: DESKTOP_H,
+            width: this.desktopWidth, height: this.desktopHeight,
           });
         } catch {
-          await this.resizeTauriWindowSafely(win, DESKTOP_W, DESKTOP_H);
+          await this.resizeTauriWindowSafely(win, this.desktopWidth, this.desktopHeight);
           await win.setPosition(new LogicalPosition(Math.round(stageX - POPOVER_W), Math.round(windowY)));
         }
         localStorage.setItem('mephisto-fixed-workspace', '1');
