@@ -356,8 +356,18 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(window) = app.get_webview_window("main") {
         let visibility_for_window = visibility_item.clone();
+        // There is no taskbar button any more, so a close request (Alt+F4) must not kill the
+        // process with no way back: hide to the tray and let "退出" be the only exit.
+        let window_for_close = window.clone();
         window.on_window_event(move |event| match event {
-            tauri::WindowEvent::CloseRequested { .. } => { let _ = visibility_for_window.set_text("显示鸦鸦"); },
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                let _ = window_for_close
+                    .app_handle()
+                    .emit("desktop-visibility", false);
+                let _ = window_for_close.hide();
+                let _ = visibility_for_window.set_text("显示鸦鸦");
+            },
             tauri::WindowEvent::Focused(true) => { let _ = visibility_for_window.set_text("隐藏鸦鸦"); },
             _ => {},
         });

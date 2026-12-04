@@ -1157,6 +1157,22 @@ class MephistoApp {
     });
     this.popoverEl.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    // Click anywhere outside the menu and it collapses — same muscle memory as KuroCat.
+    // Capture phase so it also fires when the click lands on the pet, the stage or empty street.
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.settingsOpen || this.isRecordingPeckKey) return;
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (this.popoverEl.contains(target) || this.gearBtnEl.contains(target)) return;
+      void this.setSettingsOpen(false);
+    }, true);
+
+    // Clicking another window / the desktop takes focus away in Tauri, which never reaches the
+    // DOM as a pointer event — without this the menu would stay pinned open over other apps.
+    window.addEventListener('blur', () => {
+      if (this.settingsOpen && !this.isRecordingPeckKey) void this.setSettingsOpen(false);
+    });
+
     // Collapsible cards inside KuroCat-style menu
     document.querySelectorAll<HTMLButtonElement>('[data-collapse-toggle]').forEach((head) => {
       head.addEventListener('click', () => {

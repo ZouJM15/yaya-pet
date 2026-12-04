@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WingMesh3D, type WingPoseMode } from './WingMesh3D';
+import { CROW_GREY_HEX, CROW_SHEEN_HEX, CROW_PLUSH_FINISH } from './crowPalette';
 import type {
   BeakStyle,
   BehaviorState3D,
@@ -17,25 +18,14 @@ import {
   createSleepZzzGroup,
 } from './MephistoProps3D';
 
-export type FaceMood3D =
-  | 'aloof'
-  | 'idle'
-  | 'work'
-  | 'sing'
-  | 'sleep'
-  | 'waking'
-  | 'angry'
-  | 'happy'
-  | 'grabbed'
-  | 'dizzy'
-  | 'privacy'
-  | 'caw';
+import { resolveFaceMood, type FaceMood3D } from './faceMood';
 
-// Rich charcoal-graphite velvet body (deep & matte without turning into a pitch-black blob)
-const CROW_GREY_HEX = 0x20222a;
+export type { FaceMood3D };
+
+// Rich charcoal-graphite velvet body (deep & matte without turning into a pitch-black blob).
+// The hex + finish come from crowPalette so anything that must match this bird shares one source.
 // Beak / claws: slightly lighter, smoother graphite horn so sharp ridges read cleanly on the dark face
 const CROW_DARK_HEX = 0x373a46;
-const CROW_SHEEN_HEX = 0x626a7f;
 const COLLAR_WHITE_HEX = 0xe6e4de;
 
 /**
@@ -872,11 +862,8 @@ export class MephistoCharacter3D {
     // Velvet / flocked-vinyl body: matte finish with clear rim sheen so dark volume reads cleanly
     const crowBodyMat = new THREE.MeshPhysicalMaterial({
       color: CROW_GREY_HEX,
-      roughness: 0.85,
-      metalness: 0.0,
-      sheen: 0.90,
+      ...CROW_PLUSH_FINISH,
       sheenColor: new THREE.Color(CROW_SHEEN_HEX),
-      sheenRoughness: 0.48,
       // Body geometry carries a baked chin/neck contact-AO vertex colour.
       vertexColors: true,
       // Colour-matched emissive, ramped up only while edge-peeking (see applyEdgeShadowLift).
@@ -2045,22 +2032,24 @@ export class MephistoCharacter3D {
       starryAlpha = Math.pow(this.starryCharge, 1.25);
     }
 
-    let activeFaceMood: FaceMood3D =
-      this.behaviorState === 'starry' ? 'idle' : this.behaviorState;
-    if (this.heldDizzy) activeFaceMood = 'dizzy';
-    if (this.faceMood === 'privacy') {
-      activeFaceMood = 'privacy';
-    } else if (this.cawTimer > 0) {
-      activeFaceMood = 'caw';
-    } else if (petFactor > 0.25 && (this.behaviorState === 'idle' || this.behaviorState === 'work' || this.behaviorState === 'happy')) {
-      // Happy = the closed-eye ∩ smile (like KuroCat's chin-rub squint).
-      // While actively being petted the closed-eye smile takes priority; the
-      // starry charge then shows through once petting stops and happy decays.
-      activeFaceMood = 'happy';
-    } else if (starryAlpha > 0.015) {
-      // Starry sparkle keeps the round open eye (star highlights on the pupil).
-      activeFaceMood = 'idle';
+    // Being shaken in hand outranks every earned sparkle: the swirl eyes are the whole point of
+    // the stun, so any leftover starry charge is dropped the instant the bird is held.
+    if (this.heldDizzy) {
+      this.starryTimer = 0;
+      this.starryCharge = 0;
     }
+
+    // Expression priority lives in faceMood.ts so it can be unit-tested without a WebGL context.
+    const face = resolveFaceMood({
+      behaviorState: this.behaviorState,
+      faceMood: this.faceMood,
+      heldDizzy: this.heldDizzy,
+      cawing: this.cawTimer > 0,
+      petFactor,
+      starryAlpha,
+    });
+    const activeFaceMood = face.mood;
+    starryAlpha = face.starryAlpha;
 
     this.pupilRoundness +=
       (this.pupilRoundnessTarget - this.pupilRoundness) * (1 - Math.exp(-14 * dt));

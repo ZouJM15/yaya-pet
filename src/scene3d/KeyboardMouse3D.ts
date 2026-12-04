@@ -13,6 +13,26 @@ import {
   type KeyboardLayoutSpec,
   type KeySpec3D,
 } from './keyboardData';
+import { CROW_GREY_HEX, createCrowBlackMaterial } from './crowPalette';
+
+/**
+ * Near-black chassis parts borrow the bird's velvet finish so the keyboard and the crow read as one
+ * material. A plain `MeshStandardMaterial` at the same hex looks flatter and dirtier next to the
+ * bird's sheen — that is exactly the mismatch being fixed here.
+ */
+function isNearBlack(hex: number): boolean {
+  const c = new THREE.Color(hex);
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.06;
+}
+
+function createCaseMaterial(caseColor: number, isMac: boolean): THREE.Material {
+  if (isMac) {
+    // MacBook silver aluminium keeps its own anodised read.
+    return new THREE.MeshStandardMaterial({ color: caseColor, roughness: 0.55, metalness: 0.20 });
+  }
+  if (isNearBlack(caseColor)) return createCrowBlackMaterial({ color: caseColor });
+  return new THREE.MeshStandardMaterial({ color: caseColor, roughness: 0.88, metalness: 0.0 });
+}
 
 interface KeyPalette {
   caseColor: number;
@@ -76,8 +96,9 @@ function buildKeyPalette(
   const primaryFg = lum > 0.65 ? '#24262e' : '#f4f2ee';
   const wasdFg = lum > 0.65 ? '#b37412' : accentHex;
   return {
-    caseColor: isContrast ? 0x262830 : 0x202228,
-    plateColor: 0x18191f,
+    // The chassis is the bird's own charcoal, not a second, flatter black. See createCaseMaterial().
+    caseColor: CROW_GREY_HEX,
+    plateColor: 0x1b1d24,
     accentStrip: accentNum,
     alphaBg,
     alphaFg: '#24262e',
@@ -492,11 +513,7 @@ export class KeyboardMouse3D {
       4,
       isMac ? 0.020 : 0.036
     );
-    const caseMat = new THREE.MeshStandardMaterial({
-      color: caseColor,
-      roughness: isMac ? 0.55 : 0.88,
-      metalness: isMac ? 0.20 : 0.0,
-    });
+    const caseMat = createCaseMaterial(caseColor, isMac);
     const caseMesh = new THREE.Mesh(caseGeo, caseMat);
     caseMesh.position.set(0, caseH * 0.5, (padZFront - padZBack) * 0.5);
     caseMesh.castShadow = true;
@@ -505,11 +522,10 @@ export class KeyboardMouse3D {
 
     // 2. Crisp recessed switch plate well
     const wellGeo = new RoundedBoxGeometry(innerW + 0.042, 0.018, innerD + 0.042, 2, 0.008);
-    const wellMat = new THREE.MeshStandardMaterial({
-      color: pal.plateColor,
-      roughness: 0.75,
-      metalness: 0.12,
-    });
+    const wellMat = isNearBlack(pal.plateColor)
+      // Recessed switch well: same velvet as the chassis, just a shade deeper.
+      ? createCrowBlackMaterial({ color: pal.plateColor })
+      : new THREE.MeshStandardMaterial({ color: pal.plateColor, roughness: 0.75, metalness: 0.12 });
     const wellMesh = new THREE.Mesh(wellGeo, wellMat);
     wellMesh.position.set(0, caseH + 0.001, 0);
     wellMesh.receiveShadow = true;
