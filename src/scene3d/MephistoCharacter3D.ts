@@ -1055,7 +1055,7 @@ export class MephistoCharacter3D {
     group.visible = false;
 
     const fistMat = new THREE.MeshStandardMaterial({
-      color: 0xf2eee6,
+      color: 0xf5f4f2,
       roughness: 0.82,
       metalness: 0.0,
     });

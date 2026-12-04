@@ -58,16 +58,16 @@ const PRESET_APPEARANCES: Record<'mephisto-dark' | 'mephisto-white', CharacterAp
   },
   'mephisto-white': {
     preset: 'mephisto-white',
-    featherColor: '#f2eee6',
-    wingColor: '#f2eee6',
+    featherColor: '#f5f4f2',
+    wingColor: '#f5f4f2',
     beakColor: '#3e414d',
     beakStyle: 'rounded',
-    scleraColor: '#f7f3ec',
+    scleraColor: '#f7f6f4',
     pupilColor: '#7f1328',
     tuftStyle: 'trio',
-    tuftColor: '#f2eee6',
+    tuftColor: '#f5f4f2',
     tailStyle: 'fan3',
-    tailColor: '#f2eee6',
+    tailColor: '#f5f4f2',
   },
 };
 
