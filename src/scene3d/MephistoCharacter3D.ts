@@ -1685,9 +1685,11 @@ export class MephistoCharacter3D {
     const pullRelax = THREE.MathUtils.smoothstep(this.edgePullCur, 0.35, 1.0);
     const pullStretch = this.edgeBlend * Math.sin(Math.min(this.edgePullCur, 1) * Math.PI * 0.72) * 0.085;
 
-    // Body rolls onto its side to peek over the edge (KuroCat-style horizontal perch).
-    const edgeLeanZ = this.edgeSignCur * 1.28 * (1 - pullRelax) * this.edgeBlend;
-    const edgeTurnY = -this.edgeSignCur * 0.10 * (1 - pullRelax) * this.edgeBlend;
+    // Mephisto's face has a definite up/down orientation (eyes up, beak down), so it can't
+    // roll 73° like KuroCat's round cat face. Keep the body nearly upright while peeking and
+    // only lean it a gentle amount so the face stays readable instead of flopping sideways.
+    const edgeLeanZ = this.edgeSignCur * 0.30 * (1 - pullRelax) * this.edgeBlend;
+    const edgeTurnY = -this.edgeSignCur * 0.30 * (1 - pullRelax) * this.edgeBlend;
 
     const nodAcc = -240 * this.edgeNodPos - 22 * this.edgeNodVel;
     this.edgeNodVel += nodAcc * dt;
@@ -1828,20 +1830,16 @@ export class MephistoCharacter3D {
     const angryHuffYaw = -mSign * 0.18 * this.poseBlend.angry * (1 - this.edgeBlend);
     const angryHuffRoll = mSign * 0.06 * this.poseBlend.angry * (1 - this.edgeBlend);
     const headYaw = idleHeadYaw + angryHuffYaw + vigYaw + this.peckYaw * 0.60 + gazeHeadYaw;
-    // Damp idle/vignette roll while peeking so the head doesn't wobble on top of the body lean.
     const headRoll =
-      (idleHeadRoll + vigRoll) * (1 - this.edgeBlend) +
+      idleHeadRoll +
       angryHuffRoll +
-      Math.sin(this.petWigglePhase) * 0.11 * petFactor * (1 - this.edgeBlend) +
-      singSway * 0.9 * (1 - this.edgeBlend) -
+      vigRoll +
+      Math.sin(this.petWigglePhase) * 0.11 * petFactor +
+      singSway * 0.9 -
       this.sleepSquashCur * 0.08 +
-      dizzySwayZ * 0.72 * (1 - this.edgeBlend) +
+      dizzySwayZ * 0.72 +
       THREE.MathUtils.clamp(this.headShakePos * 0.65, -0.45, 0.45);
-    // Face group counter-rolls against the body's ~73° edge lean so the face keeps facing
-    // the viewer (instead of flopping over). This is applied ONLY to the face/features group,
-    // NOT to the unified body geometry, so the body keeps its natural rolled perch.
-    const faceCounterRoll = -this.edgeSignCur * 1.28 * this.edgeBlend * 0.86;
-    this.headGroup.rotation.set(headPitch, headYaw, headRoll + faceCounterRoll);
+    this.headGroup.rotation.set(headPitch, headYaw, headRoll);
 
     this.applyHeadBendToUnifiedBody(headPitch, headYaw, headRoll, headOffY, headOffZ);
 
