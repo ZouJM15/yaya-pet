@@ -664,7 +664,13 @@ export class MephistoScene3D {
 
       this.raycaster.setFromCamera(this.pointerNdc, this.camera);
       const hits = this.raycaster.intersectObject(this.character.headHitMesh, false);
-      if (hits.length > 0 && hits[0].point.y >= 0.80 && !this.privacyMode && this.behavior.state !== 'waking' && this.behavior.state !== 'sing') {
+      // While edge-docked the body is rolled sideways, so the standing "head is
+      // above y=0.80" test no longer holds. Accept any hit on the visible
+      // head/ruff instead, so petting (and its mood + starry charge) still works.
+      const headHit = this.edgeDock !== 'none'
+        ? hits.length > 0
+        : hits.length > 0 && hits[0].point.y >= 0.80;
+      if (headHit && !this.privacyMode && this.behavior.state !== 'waking' && this.behavior.state !== 'sing') {
         const moveDist = Math.hypot(
           e.clientX - this.lastPetPointerX,
           e.clientY - this.lastPetPointerY

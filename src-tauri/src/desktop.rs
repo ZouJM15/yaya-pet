@@ -17,9 +17,69 @@ impl PasswordDetector {
         Self { automation }
     }
 
+    /// Returns true when the currently focused control is a password field.
+    ///
+    /// Browsers (Chrome/Edge) render password inputs as custom widgets, so the
+    /// focused element is often a Document/Pane container whose `IsPassword`
+    /// reads false while the real password input sits a level or two below.
+    /// We therefore (1) trust the direct `IsPassword` flag, and (2) when the
+    /// focused element is a container, search its descendants for any password
+    /// field. We only inspect the password *flag* — never text or values.
     pub fn focused(&self) -> bool {
+        use windows::Win32::UI::Accessibility::{
+            IUIAutomationElement, UIA_DocumentControlTypeId, UIA_GroupControlTypeId,
+            UIA_CustomControlTypeId, UIA_PaneControlTypeId, UIA_IsPasswordPropertyId,
+            TreeScope_Descendants,
+        };
+
         let Some(automation) = &self.automation else { return false; };
-        unsafe { automation.GetFocusedElement().and_then(|element| element.CurrentIsPassword()).map(|flag| flag.as_bool()).unwrap_or(false) }
+
+        let element: IUIAutomationElement = match unsafe { automation.GetFocusedElement() } {
+            Ok(el) => el,
+            Err(_) => return false,
+        };
+
+        // Direct flag (covers native password controls).
+        if unsafe { element.CurrentIsPassword() }
+            .map(|flag| flag.as_bool())
+            .unwrap_or(false)
+        {
+            return true;
+        }
+
+        // Container detection: if the focused node is a document/pane/custom/
+        // group wrapper (typical for browser render areas), descend to find a
+        // password field among its children.
+        let control_type = match unsafe { element.CurrentControlType() } {
+            Ok(ct) => ct,
+            Err(_) => return false,
+        };
+        let is_container = control_type == UIA_DocumentControlTypeId
+            || control_type == UIA_PaneControlTypeId
+            || control_type == UIA_CustomControlTypeId
+            || control_type == UIA_GroupControlTypeId;
+        if !is_container {
+            return false;
+        }
+
+        // Build a condition: IsPassword == true.
+        let Ok(condition) = (unsafe {
+            use windows::Win32::System::Variant::{VARIANT, VT_BOOL};
+            let mut v = VARIANT::default();
+            let v00: &mut windows::Win32::System::Variant::VARIANT_0_0 =
+                &mut *v.Anonymous.Anonymous;
+            v00.vt = VT_BOOL;
+            std::ptr::write(&mut v00.Anonymous.boolVal, windows::Win32::Foundation::VARIANT_TRUE);
+            automation.CreatePropertyCondition(UIA_IsPasswordPropertyId, &v)
+        }) else {
+            return false;
+        };
+
+        let Ok(found) = (unsafe { element.FindAll(TreeScope_Descendants, &condition) }) else {
+            return false;
+        };
+        let Ok(len) = (unsafe { found.Length() }) else { return false; };
+        len > 0
     }
 }
 
@@ -117,22 +177,15 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(windows)]
 fn start_password_watcher(app: AppHandle) {
-    std::thread::spawn(move || unsafe {
-        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
-        use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
-        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() { return; }
-        let Ok(automation): Result<IUIAutomation, _> = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else { return; };
+    std::thread::spawn(move || {
+        let detector = PasswordDetector::new();
         let mut previous = false;
         loop {
             // Only inspect the password flag. Never request the control's text or value.
-            if let Ok(focused) = automation.GetFocusedElement() {
-                if let Ok(flag) = focused.CurrentIsPassword() {
-                    let password = flag.as_bool();
-                    if password != previous {
-                        previous = password;
-                        let _ = app.emit("privacy-mode", password);
-                    }
-                }
+            let password = detector.focused();
+            if password != previous {
+                previous = password;
+                let _ = app.emit("privacy-mode", password);
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
