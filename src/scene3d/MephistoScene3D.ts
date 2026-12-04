@@ -444,7 +444,8 @@ export class MephistoScene3D {
       }
 
       // Keyboard / mouse area: quick click reveals gear icon; long-press / drag moves window!
-      if (!this.hitsCharacter(e.clientX, e.clientY)) {
+      // Use the front-most surface so a keycap sitting in front of the bird still owns the press.
+      if (this.pickFrontTarget(e.clientX, e.clientY) !== 'character') {
         if (this.hitsPeripherals(e.clientX, e.clientY)) {
           this.peripheralPressedKey = this.keyAtPointer(e.clientX, e.clientY);
           this.controls.enabled = false;
@@ -693,7 +694,9 @@ export class MephistoScene3D {
         return;
       }
       if (this.paused || this.pointerDragged || this.behavior.state === 'waking' || this.behavior.state === 'sing' || performance.now() < this.suppressClickUntil) return;
-      if (!this.hitsCharacter(e.clientX, e.clientY) || this.privacyMode) return;
+      if (this.privacyMode) return;
+      // Front-most surface only: clicking the desk set must not count as a click on the bird.
+      if (this.pickFrontTarget(e.clientX, e.clientY) !== 'character') return;
       if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
       this.singleClickTimer = window.setTimeout(() => {
         this.singleClickTimer = null;
@@ -709,16 +712,17 @@ export class MephistoScene3D {
       if (this.paused || this.privacyMode || this.behavior.state === 'waking' || this.behavior.state === 'sing' || performance.now() < this.suppressClickUntil) return;
       if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
       this.singleClickTimer = null;
+      // Resolve the nearest surface, not "does the ray eventually reach the bird": a double-click on
+      // the keyboard sits in front of the torso and used to be read as a hit on the crow, which made
+      // the desk set caw.
+      const front = this.pickFrontTarget(e.clientX, e.clientY);
+      if (front === 'peripherals') return;
       if (this.edgeDock !== 'none') {
-        if (this.hitsCharacter(e.clientX, e.clientY)) {
-          this.callbacks.onEdgeDoubleClickReturn?.();
-        }
+        if (front === 'character') this.callbacks.onEdgeDoubleClickReturn?.();
         return;
       }
-      if (this.hitsCharacter(e.clientX, e.clientY)) {
+      if (front === 'character') {
         this.triggerCaw();
-      } else if (this.hitsPeripherals(e.clientX, e.clientY)) {
-        return;
       } else {
         this.resetCamera();
       }
@@ -738,6 +742,42 @@ export class MephistoScene3D {
         this.character.rightWing.mesh,
       ], false
     ).length > 0;
+  }
+
+  /**
+   * What is actually *in front* at this screen point?
+   *
+   * `hitsCharacter` alone is not enough for click handling: it raycasts only the bird, so a click on
+   * the keyboard that happens to line up with the torso behind it still reports a hit — the ray
+   * passes through the (unlisted) desk set and lands on the belly. That is what made a double-click
+   * on the keyboard caw at the bird. This helper raycasts both clusters at once and answers with the
+   * nearest visible surface, which is what the pointer is really pointing at.
+   */
+  private pickFrontTarget(clientX: number, clientY: number): 'character' | 'peripherals' | 'none' {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return 'none';
+    this.pointerNdc.set((clientX - rect.left) / Math.max(1, rect.width) * 2 - 1,
+      -(clientY - rect.top) / Math.max(1, rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const targets: THREE.Object3D[] = [
+      this.character.headHitMesh,
+      this.character.bodyHitMesh,
+      this.character.leftWing.mesh,
+      this.character.rightWing.mesh,
+    ];
+    if (this.edgeDock === 'none') targets.push(this.peripherals.root);
+    for (const hit of this.raycaster.intersectObjects(targets, true)) {
+      let hidden = false;
+      for (let obj: THREE.Object3D | null = hit.object; obj; obj = obj.parent) {
+        if (!obj.visible) { hidden = true; break; }
+      }
+      if (hidden) continue;
+      for (let obj: THREE.Object3D | null = hit.object; obj; obj = obj.parent) {
+        if (obj === this.peripherals.root) return 'peripherals';
+      }
+      return 'character';
+    }
+    return 'none';
   }
 
   public hitsPeripherals(clientX: number, clientY: number): boolean {

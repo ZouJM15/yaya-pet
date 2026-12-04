@@ -16,11 +16,21 @@ export const CROW_GREY_HEX = 0x20222a;
 export const CROW_SHEEN_HEX = 0x626a7f;
 
 /**
- * The white lace ruff around the crow's neck. It is the reference white for the whole desk set:
- * the keyboard's keycaps are painted with it so the peripheral and the bird share one white instead
- * of the warm cream the caps used to have.
+ * The white lace ruff around the crow's neck.
  */
 export const CROW_COLLAR_WHITE = '#f5f6fa';
+
+/**
+ * The desk set's white — the same white family as the ruff, one notch down.
+ *
+ * Painting the caps with the ruff's literal hex looks over-exposed because the caps are flat plates
+ * pointing straight up: they catch the full hemisphere term, so an albedo that reads perfectly on a
+ * curved ruff clips to flat 255 on a keycap and loses all its form. Dropping the albedo ~6% keeps the
+ * tops just under the ceiling, which is what makes the shading (dish bevel, side walls) visible again.
+ *
+ * Keycaps and the mouse body both use this, so the whole desk set stays one white.
+ */
+export const CROW_DESK_WHITE = '#dde1ec';
 
 /** Finish shared by the bird's body and every chassis part that should match it. */
 export const CROW_PLUSH_FINISH = {
