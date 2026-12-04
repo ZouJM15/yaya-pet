@@ -1685,7 +1685,9 @@ export class MephistoCharacter3D {
     const pullRelax = THREE.MathUtils.smoothstep(this.edgePullCur, 0.35, 1.0);
     const pullStretch = this.edgeBlend * Math.sin(Math.min(this.edgePullCur, 1) * Math.PI * 0.72) * 0.085;
 
-    const edgeLeanZ = this.edgeSignCur * 1.28 * (1 - pullRelax) * this.edgeBlend;
+    // Gentle sideways lean while peeking (KuroCat-style: body tips only slightly, the head
+    // stays mostly upright so the face reads forward — NOT a full 73° roll that flips it over).
+    const edgeLeanZ = this.edgeSignCur * 0.35 * (1 - pullRelax) * this.edgeBlend;
     const edgeTurnY = -this.edgeSignCur * 0.10 * (1 - pullRelax) * this.edgeBlend;
 
     const nodAcc = -240 * this.edgeNodPos - 22 * this.edgeNodVel;
@@ -1827,10 +1829,7 @@ export class MephistoCharacter3D {
     const angryHuffYaw = -mSign * 0.18 * this.poseBlend.angry * (1 - this.edgeBlend);
     const angryHuffRoll = mSign * 0.06 * this.poseBlend.angry * (1 - this.edgeBlend);
     const headYaw = idleHeadYaw + angryHuffYaw + vigYaw + this.peckYaw * 0.60 + gazeHeadYaw;
-    // While peeking/rolled, the body leans ~73° (edgeLeanZ) onto its side. Counter-roll
-    // the head the other way so the face stays forward-facing (KuroCat's gentle tilt) instead
-    // of flopping over. Keep a touch of lean so it still reads as "peeking over".
-    const edgeHeadCounterRoll = -this.edgeSignCur * 1.28 * this.edgeBlend * 0.82;
+    // Damp idle/vignette roll while peeking so the head doesn't wobble on top of the body lean.
     const headRoll =
       (idleHeadRoll + vigRoll) * (1 - this.edgeBlend) +
       angryHuffRoll +
@@ -1838,8 +1837,7 @@ export class MephistoCharacter3D {
       singSway * 0.9 * (1 - this.edgeBlend) -
       this.sleepSquashCur * 0.08 +
       dizzySwayZ * 0.72 * (1 - this.edgeBlend) +
-      THREE.MathUtils.clamp(this.headShakePos * 0.65, -0.45, 0.45) +
-      edgeHeadCounterRoll;
+      THREE.MathUtils.clamp(this.headShakePos * 0.65, -0.45, 0.45);
     this.headGroup.rotation.set(headPitch, headYaw, headRoll);
 
     this.applyHeadBendToUnifiedBody(headPitch, headYaw, headRoll, headOffY, headOffZ);
