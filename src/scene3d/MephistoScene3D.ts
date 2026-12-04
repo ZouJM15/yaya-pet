@@ -708,7 +708,7 @@ export class MephistoScene3D {
         if (!this.paused && !this.privacyMode && this.behavior.state !== 'waking' && this.behavior.state !== 'sing') {
           this.behavior.work();
           this.syncBehavior();
-          this.character.triggerStarryEyes(1.0);
+          this.character.triggerStarryEyes(2.8);
         }
       }, 210);
     });
@@ -1062,7 +1062,7 @@ export class MephistoScene3D {
     this.behavior.touch();
     this.syncBehavior();
     this.character.addPettingEnergy(1.1);
-    this.character.triggerStarryEyes(1.5);
+    this.character.triggerStarryEyes(2.6);
     this.callbacks.onPet?.();
     this.activeUntilMs = performance.now() + 900;
     this.wakeRenderLoop();
@@ -1541,7 +1541,7 @@ export class MephistoScene3D {
     this.callbacks.onStats?.(this.totalKeys, apm);
     if (!this.privacyMode && apm >= 160 && this.behavior.state !== 'angry' && now - this.lastSparkleAt > 5000) {
       this.lastSparkleAt = now;
-      this.character.triggerStarryEyes(1.6);
+      this.character.triggerStarryEyes(2.8);
     }
     const furiousKeys = this.keyTimestamps.filter(t => now - t <= 1700);
     if (this.behavior.state !== 'angry' && furiousKeys.length >= 15) {
@@ -1648,7 +1648,7 @@ export class MephistoScene3D {
       nowMs - this.lastSparkleAt > 4500
     ) {
       this.lastSparkleAt = nowMs;
-      this.character.triggerStarryEyes(1.8);
+      this.character.triggerStarryEyes(2.8);
     }
     this.lastMouseSweepAt = nowMs;
 

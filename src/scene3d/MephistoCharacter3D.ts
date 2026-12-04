@@ -464,7 +464,6 @@ class StickerFaceCanvas {
     dizzyPhase = 0,
     sparklePhase = 0,
     starryAlpha = 0,
-    happyAmount = 0,
     scleraColor = '#e0364a',
     pupilColor = '#111015'
   ): void {
@@ -476,9 +475,8 @@ class StickerFaceCanvas {
     const lt = Math.round(lidTiltAnim * 2) / 2;
     const dz = mood === 'dizzy' ? Math.round(dizzyPhase * 12) / 12 : 0;
     const sa = Math.round(starryAlpha * 25) / 25;
-    const ha = Math.round(happyAmount * 25) / 25;
     const sp = sa > 0 ? Math.round(sparklePhase * 10) / 10 : 0;
-    const key = `${mood}|${gx}|${gy}|${bl}|${eyeStyle}|${roundness}|${ld}|${lt}|${dz}|${sp}|${sa}|${ha}|${scleraColor}|${pupilColor}`;
+    const key = `${mood}|${gx}|${gy}|${bl}|${eyeStyle}|${roundness}|${ld}|${lt}|${dz}|${sp}|${sa}|${scleraColor}|${pupilColor}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
 
@@ -642,8 +640,9 @@ class StickerFaceCanvas {
       // Single-click starry sparkle highlights (✦), fading over the caw feedback duration.
       if (sa > 0.015) {
         const sizeFade = 0.84 + 0.16 * sa;
-        const tw1 = (1 + Math.sin(sparklePhase * 9.0) * 0.08) * sizeFade;
-        const tw2 = (1 + Math.cos(sparklePhase * 9.0 + 1.2) * 0.10) * sizeFade;
+        // Slower twinkle so the star highlights read clearly instead of flickering away.
+        const tw1 = (1 + Math.sin(sparklePhase * 5.2) * 0.06) * sizeFade;
+        const tw2 = (1 + Math.cos(sparklePhase * 5.2 + 1.2) * 0.08) * sizeFade;
         ctx.fillStyle = `rgba(255, 255, 255, ${sa.toFixed(3)})`;
         drawSparkleStar(px - 11, py - 10, 14.5 * tw1);
         drawSparkleStar(px + 13, py + 11, 8.6 * tw2);
@@ -659,18 +658,6 @@ class StickerFaceCanvas {
 
     drawOneEye(130, 102, -1);
     drawOneEye(382, 102, 1);
-
-    // Happy blush: soft warm glow on both cheeks, layered so it coexists with
-    // starry eyes / round pupils instead of forcing a closed-eye smile.
-    if (ha > 0.02) {
-      const blushAlpha = ha * 0.5;
-      ctx.fillStyle = `rgba(255, 138, 158, ${blushAlpha.toFixed(3)})`;
-      for (const cx of [130, 382]) {
-        ctx.beginPath();
-        ctx.ellipse(cx, 158, 26, 14, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
 
     ctx.restore();
     this.texture.needsUpdate = true;
@@ -1959,15 +1946,9 @@ export class MephistoCharacter3D {
     } else if (this.starryTimer > 0) {
       const norm = this.starryTimer / Math.max(0.1, this.starryDuration);
       // Hold the sparkle near full, then fade it out gently so starry eyes linger
-      // (layered on top of other moods rather than vanishing abruptly).
+      // a little longer instead of vanishing abruptly.
       starryAlpha = norm > 0.82 ? 1.0 : Math.pow(norm / 0.82, 1.1);
     }
-
-    // Continuous, layered mood: happy is a blush amount that coexists with starry
-    // eyes and round pupils, instead of a mutually-exclusive closed-eye smile.
-    const happyAmount = petFactor > 0.18
-      ? Math.min(1, (petFactor - 0.18) / 0.5)
-      : 0;
 
     let activeFaceMood: FaceMood3D =
       this.behaviorState === 'starry' ? 'idle' : this.behaviorState;
@@ -1976,10 +1957,12 @@ export class MephistoCharacter3D {
       activeFaceMood = 'privacy';
     } else if (this.cawTimer > 0) {
       activeFaceMood = 'caw';
-    } else if (starryAlpha > 0.015 || happyAmount > 0.02) {
-      // Starry eyes and/or happiness keep the round open eye so the sparkle
-      // highlights and cheek blush layer cleanly on top.
+    } else if (starryAlpha > 0.015) {
+      // Starry sparkle keeps the round open eye (star highlights on the pupil).
       activeFaceMood = 'idle';
+    } else if (petFactor > 0.25 && (this.behaviorState === 'idle' || this.behaviorState === 'work' || this.behaviorState === 'happy')) {
+      // Happy = the closed-eye ∩ smile (like KuroCat's chin-rub squint).
+      activeFaceMood = 'happy';
     }
 
     this.pupilRoundness +=
@@ -1996,7 +1979,6 @@ export class MephistoCharacter3D {
       this.dizzyPhase,
       this.elapsed,
       starryAlpha,
-      happyAmount,
       this.appearance.scleraColor,
       this.appearance.pupilColor
     );
