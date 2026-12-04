@@ -1685,9 +1685,8 @@ export class MephistoCharacter3D {
     const pullRelax = THREE.MathUtils.smoothstep(this.edgePullCur, 0.35, 1.0);
     const pullStretch = this.edgeBlend * Math.sin(Math.min(this.edgePullCur, 1) * Math.PI * 0.72) * 0.085;
 
-    // Gentle sideways lean while peeking (KuroCat-style: body tips only slightly, the head
-    // stays mostly upright so the face reads forward — NOT a full 73° roll that flips it over).
-    const edgeLeanZ = this.edgeSignCur * 0.35 * (1 - pullRelax) * this.edgeBlend;
+    // Body rolls onto its side to peek over the edge (KuroCat-style horizontal perch).
+    const edgeLeanZ = this.edgeSignCur * 1.28 * (1 - pullRelax) * this.edgeBlend;
     const edgeTurnY = -this.edgeSignCur * 0.10 * (1 - pullRelax) * this.edgeBlend;
 
     const nodAcc = -240 * this.edgeNodPos - 22 * this.edgeNodVel;
@@ -1838,7 +1837,11 @@ export class MephistoCharacter3D {
       this.sleepSquashCur * 0.08 +
       dizzySwayZ * 0.72 * (1 - this.edgeBlend) +
       THREE.MathUtils.clamp(this.headShakePos * 0.65, -0.45, 0.45);
-    this.headGroup.rotation.set(headPitch, headYaw, headRoll);
+    // Face group counter-rolls against the body's ~73° edge lean so the face keeps facing
+    // the viewer (instead of flopping over). This is applied ONLY to the face/features group,
+    // NOT to the unified body geometry, so the body keeps its natural rolled perch.
+    const faceCounterRoll = -this.edgeSignCur * 1.28 * this.edgeBlend * 0.86;
+    this.headGroup.rotation.set(headPitch, headYaw, headRoll + faceCounterRoll);
 
     this.applyHeadBendToUnifiedBody(headPitch, headYaw, headRoll, headOffY, headOffZ);
 
