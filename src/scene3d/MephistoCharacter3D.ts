@@ -42,8 +42,11 @@ const COLLAR_WHITE_HEX = 0xe6e4de;
  * How much colour-matched emissive to fade in on the body while edge-peeking, expressed as the
  * edgeBlend multiplier. Stands in for KuroCat's shader brightness floor (`mix(0.84, 1.08, ...)`)
  * so the rolled body's unlit half never reads as a heavy shadow blob.
+ *
+ * Kept deliberately low: the baked chin/neck vertex AO above IS the visible shading, and a
+ * strong additive lift would wash that contact shadow back out.
  */
-const EDGE_SHADOW_LIFT = 0.30;
+const EDGE_SHADOW_LIFT = 0.14;
 
 function parseHexRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -314,7 +317,30 @@ function createUnifiedBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 1.505),
   ];
   const pts = new THREE.SplineCurve(ctrl).getPoints(76);
-  return new THREE.LatheGeometry(pts, 72).scale(1.04, 1.0, 0.98);
+  const geo = new THREE.LatheGeometry(pts, 72).scale(1.04, 1.0, 0.98);
+
+  // Lathe profile is nearly a straight tube through the neck (r 0.456 -> 0.468, only ~2.6%
+  // narrowing), so real light can never carve the soft "under-the-chin" contact shadow that
+  // KuroCat gets for free from its mochi-pear silhouette. Bake it in as vertex AO instead —
+  // the same 78-84% value floor KuroCat's fur shader produces (shadeMul = mix(0.84, 1.08, ...)).
+  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+  const colors = new Float32Array(posAttr.count * 3);
+  for (let i = 0; i < posAttr.count; i++) {
+    const y = posAttr.getY(i);
+    // Primary chin/neck crease band, sits just above the ruff collar so it reads as the head
+    // resting on the body rather than a hard painted stripe.
+    const chin = Math.exp(-Math.pow((y - 0.965) / 0.085, 2));
+    // Faint secondary term where the plush meets the desk.
+    const base = Math.exp(-Math.pow((y - 0.16) / 0.13, 2));
+    const shade = (1 - 0.21 * chin) * (1 - 0.10 * base);
+    colors[i * 3] = shade;
+    colors[i * 3 + 1] = shade;
+    // Shadowed plush picks up a hair of cool/desaturated tint instead of pure grey.
+    colors[i * 3 + 2] = Math.min(1, shade * 1.015);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+  return geo;
 }
 
 /**
@@ -851,6 +877,8 @@ export class MephistoCharacter3D {
       sheen: 0.90,
       sheenColor: new THREE.Color(CROW_SHEEN_HEX),
       sheenRoughness: 0.48,
+      // Body geometry carries a baked chin/neck contact-AO vertex colour.
+      vertexColors: true,
       // Colour-matched emissive, ramped up only while edge-peeking (see applyEdgeShadowLift).
       emissive: new THREE.Color(CROW_GREY_HEX),
       emissiveIntensity: 0,
@@ -859,6 +887,9 @@ export class MephistoCharacter3D {
     this.wingMat = crowBodyMat.clone();
     this.tuftMat = crowBodyMat.clone();
     this.tailMat = crowBodyMat.clone();
+    // Only the unified body geo has a colour attribute — these parts would render black.
+    this.tuftMat.vertexColors = false;
+    this.tailMat.vertexColors = false;
 
     // Beak & claws: smoother satin horn so sharp ridges separate from the velvet face
     const beakClawMat = new THREE.MeshPhysicalMaterial({
