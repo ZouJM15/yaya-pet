@@ -464,6 +464,7 @@ class StickerFaceCanvas {
     dizzyPhase = 0,
     sparklePhase = 0,
     starryAlpha = 0,
+    happyAmount = 0,
     scleraColor = '#e0364a',
     pupilColor = '#111015'
   ): void {
@@ -475,8 +476,9 @@ class StickerFaceCanvas {
     const lt = Math.round(lidTiltAnim * 2) / 2;
     const dz = mood === 'dizzy' ? Math.round(dizzyPhase * 12) / 12 : 0;
     const sa = Math.round(starryAlpha * 25) / 25;
+    const ha = Math.round(happyAmount * 25) / 25;
     const sp = sa > 0 ? Math.round(sparklePhase * 10) / 10 : 0;
-    const key = `${mood}|${gx}|${gy}|${bl}|${eyeStyle}|${roundness}|${ld}|${lt}|${dz}|${sp}|${sa}|${scleraColor}|${pupilColor}`;
+    const key = `${mood}|${gx}|${gy}|${bl}|${eyeStyle}|${roundness}|${ld}|${lt}|${dz}|${sp}|${sa}|${ha}|${scleraColor}|${pupilColor}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
 
@@ -657,6 +659,18 @@ class StickerFaceCanvas {
 
     drawOneEye(130, 102, -1);
     drawOneEye(382, 102, 1);
+
+    // Happy blush: soft warm glow on both cheeks, layered so it coexists with
+    // starry eyes / round pupils instead of forcing a closed-eye smile.
+    if (ha > 0.02) {
+      const blushAlpha = ha * 0.5;
+      ctx.fillStyle = `rgba(255, 138, 158, ${blushAlpha.toFixed(3)})`;
+      for (const cx of [130, 382]) {
+        ctx.beginPath();
+        ctx.ellipse(cx, 158, 26, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     ctx.restore();
     this.texture.needsUpdate = true;
@@ -1356,7 +1370,7 @@ export class MephistoCharacter3D {
     return anchor.getWorldPosition(out);
   }
 
-  public triggerStarryEyes(durationSec = 1.0): void {
+  public triggerStarryEyes(durationSec = 2.8): void {
     this.starryDuration = durationSec;
     this.starryTimer = durationSec;
     this.triggerBounce(1.35);
@@ -1625,7 +1639,8 @@ export class MephistoCharacter3D {
     this.shoulderAnchorRight.position.set(0.39 - 0.055 * g + edgeShoulderX, 0.72 + 0.04 * g - edgeShoulderY, 0.05);
 
     if (this.happyBoost > 0 && this.behaviorState !== 'happy') {
-      this.happyBoost = Math.max(0, this.happyBoost - dt * 0.55);
+      // Slower decay so happiness (blush + wiggles) lingers longer after petting.
+      this.happyBoost = Math.max(0, this.happyBoost - dt * 0.28);
       this.petWigglePhase += dt * 9.5;
     } else if (this.behaviorState === 'happy') {
       this.happyBoost = 0.85;
@@ -1943,9 +1958,16 @@ export class MephistoCharacter3D {
       starryAlpha = 1.0;
     } else if (this.starryTimer > 0) {
       const norm = this.starryTimer / Math.max(0.1, this.starryDuration);
-      // Hold the sparkle briefly, then let it darken gradually until the action ends.
-      starryAlpha = norm > 0.88 ? 1.0 : Math.pow(norm / 0.88, 1.45);
+      // Hold the sparkle near full, then fade it out gently so starry eyes linger
+      // (layered on top of other moods rather than vanishing abruptly).
+      starryAlpha = norm > 0.82 ? 1.0 : Math.pow(norm / 0.82, 1.1);
     }
+
+    // Continuous, layered mood: happy is a blush amount that coexists with starry
+    // eyes and round pupils, instead of a mutually-exclusive closed-eye smile.
+    const happyAmount = petFactor > 0.18
+      ? Math.min(1, (petFactor - 0.18) / 0.5)
+      : 0;
 
     let activeFaceMood: FaceMood3D =
       this.behaviorState === 'starry' ? 'idle' : this.behaviorState;
@@ -1954,10 +1976,10 @@ export class MephistoCharacter3D {
       activeFaceMood = 'privacy';
     } else if (this.cawTimer > 0) {
       activeFaceMood = 'caw';
-    } else if (starryAlpha > 0.015) {
+    } else if (starryAlpha > 0.015 || happyAmount > 0.02) {
+      // Starry eyes and/or happiness keep the round open eye so the sparkle
+      // highlights and cheek blush layer cleanly on top.
       activeFaceMood = 'idle';
-    } else if (petFactor > 0.25 && (this.behaviorState === 'idle' || this.behaviorState === 'work' || this.behaviorState === 'happy')) {
-      activeFaceMood = 'happy';
     }
 
     this.pupilRoundness +=
@@ -1974,6 +1996,7 @@ export class MephistoCharacter3D {
       this.dizzyPhase,
       this.elapsed,
       starryAlpha,
+      happyAmount,
       this.appearance.scleraColor,
       this.appearance.pupilColor
     );
