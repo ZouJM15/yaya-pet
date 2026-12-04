@@ -115,9 +115,9 @@ function createSoftContactShadowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.48);
   // Warm, airy neutral shadow instead of the cold blue-black (keeps it soft & non-gloomy)
-  grad.addColorStop(0.0, 'rgba(120, 112, 100, 0.13)');
-  grad.addColorStop(0.45, 'rgba(120, 112, 100, 0.055)');
-  grad.addColorStop(0.78, 'rgba(120, 112, 100, 0.012)');
+  grad.addColorStop(0.0, 'rgba(120, 112, 100, 0.09)');
+  grad.addColorStop(0.45, 'rgba(120, 112, 100, 0.04)');
+  grad.addColorStop(0.78, 'rgba(120, 112, 100, 0.008)');
   grad.addColorStop(1.0, 'rgba(120, 112, 100, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
@@ -297,7 +297,7 @@ export class MephistoScene3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Neutral (Khronos PBR Neutral) keeps keycap whites & ruby faithful while rolling off highlights
     this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 0.90;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.className = 'mephisto-3d-canvas';
     container.appendChild(this.renderer.domElement);
@@ -334,13 +334,13 @@ export class MephistoScene3D {
       this.userHasOrbited = true;
     });
 
-    // Directional studio lighting: low ambient + balanced key so forms get a clear lit / shadow side
-    // without blowing out white keycaps, plus a subtle back rim for dark velvet silhouettes
-    this.hemiLight = new THREE.HemisphereLight(0xfaf6f0, 0x7d808c, 0.45);
+    // Directional studio lighting: bright, airy ambient so forms stay luminous without heavy shadow sides,
+    // a warm top key for a soft sheen, and a cool back rim only to lift silhouettes off a light backdrop.
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0xb9bec9, 1.05);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff8ee, 1.75);
-    this.keyLight.position.set(2.4, 6.8, 3.6);
+    this.keyLight = new THREE.DirectionalLight(0xfffaf0, 1.85);
+    this.keyLight.position.set(2.2, 6.5, 4.0);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(2048, 2048);
     this.keyLight.shadow.camera.near = 1;
@@ -355,11 +355,11 @@ export class MephistoScene3D {
     this.keyLight.shadow.radius = 7;
     this.scene.add(this.keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xe6ecfa, 0.45);
-    fillLight.position.set(-4.0, 2.4, 2.6);
+    const fillLight = new THREE.DirectionalLight(0xfff3e2, 0.75);
+    fillLight.position.set(-4.0, 2.6, 2.8);
     this.scene.add(fillLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xe6ebf7, 1.25);
+    this.rimLight = new THREE.DirectionalLight(0xffffff, 0.9);
     this.rimLight.position.set(-1.8, 3.2, -4.6);
     this.scene.add(this.rimLight);
 
@@ -375,7 +375,7 @@ export class MephistoScene3D {
       map: createSoftContactShadowTexture(),
       transparent: true,
       depthWrite: false,
-      opacity: 0.42,
+      opacity: 0.24,
     });
     const crowAo = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 2.05), this.contactShadowMat);
     crowAo.rotation.x = -Math.PI * 0.5;
@@ -1201,18 +1201,18 @@ export class MephistoScene3D {
     if (this.transparentMode) {
       this.shadowMat.opacity = 0.05;
       this.contactShadowMat.opacity = 0.26;
-      this.hemiLight.intensity = 0.6;
-      this.rimLight.intensity = 1.6;
+      this.hemiLight.intensity = 1.1;
+      this.rimLight.intensity = 1.0;
     } else if (this.canvasTheme === 'light') {
-      this.shadowMat.opacity = 0.05;
-      this.contactShadowMat.opacity = 0.30;
-      this.hemiLight.intensity = 0.55;
-      this.rimLight.intensity = 1.6;
+      this.shadowMat.opacity = 0.04;
+      this.contactShadowMat.opacity = 0.24;
+      this.hemiLight.intensity = 1.05;
+      this.rimLight.intensity = 0.9;
     } else {
       this.shadowMat.opacity = 0.10;
       this.contactShadowMat.opacity = 0.38;
-      this.hemiLight.intensity = 0.6;
-      this.rimLight.intensity = 2.2;
+      this.hemiLight.intensity = 1.1;
+      this.rimLight.intensity = 1.3;
     }
   }
 

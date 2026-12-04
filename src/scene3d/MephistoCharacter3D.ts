@@ -1788,7 +1788,7 @@ export class MephistoCharacter3D {
     const angryHeadPitch = 0.07 * this.poseBlend.angry;
     const gazeHeadFollow = this.faceMood === 'privacy' ? 0 : 1 - this.poseBlend.sleep * (1 - this.edgeBlend);
     const gazeHeadYaw = this.gazeCurX * THREE.MathUtils.lerp(0.12, 0.52, this.edgeBlend) * gazeHeadFollow;
-    const gazeHeadPitch = this.gazeCurY * THREE.MathUtils.lerp(0.08, 0.36, this.edgeBlend) * gazeHeadFollow;
+    const gazeHeadPitch = this.gazeCurY * THREE.MathUtils.lerp(0.08, 0.22, this.edgeBlend) * gazeHeadFollow;
     const headOffY =
       this.peckDipY * 0.42 -
       petFactor * 0.025 -
@@ -1821,7 +1821,9 @@ export class MephistoCharacter3D {
       this.peckPitch * 0.58 -
       petFactor * 0.07 +
       gazeHeadPitch +
-      this.edgeNodPos * this.edgeBlend;
+      // Docked nod is heavily damped so the head keeps a gentle, stable forward
+      // tilt instead of pitching up (the "about to flip over" look) while peeking.
+      this.edgeNodPos * this.edgeBlend * 0.35;
     const angryHuffYaw = -mSign * 0.18 * this.poseBlend.angry * (1 - this.edgeBlend);
     const angryHuffRoll = mSign * 0.06 * this.poseBlend.angry * (1 - this.edgeBlend);
     const headYaw = idleHeadYaw + angryHuffYaw + vigYaw + this.peckYaw * 0.60 + gazeHeadYaw;
