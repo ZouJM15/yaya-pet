@@ -2526,6 +2526,7 @@ class MephistoApp {
   private async loadWebStats(): Promise<void> {
     const downloadLink = document.getElementById('web-download-link') as HTMLAnchorElement;
     const downloadDialog = document.getElementById('web-download-dialog') as HTMLDialogElement;
+    const supportPromise = detectCurrentDownloadSupport();
     const devMode = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true;
     downloadLink.href = devMode
       ? '/downloads/yaya-pet-windows-x64-setup.exe'
@@ -2535,7 +2536,7 @@ class MephistoApp {
     document.getElementById('web-download-dialog-close')?.addEventListener('click', () => downloadDialog.close());
     downloadLink.addEventListener('click', async (event) => {
       event.preventDefault();
-      const support = await detectCurrentDownloadSupport();
+      const support = await supportPromise;
       if (support.supported) {
         window.location.assign(downloadLink.href);
         return;
@@ -2544,6 +2545,11 @@ class MephistoApp {
       document.getElementById('web-download-dialog-message')!.textContent = support.message;
       downloadDialog.showModal();
     });
+    const support = await supportPromise;
+    if (!support.supported && support.title === 'Mac 版尚未发布') {
+      document.querySelector('.web-download-title')!.textContent = support.title;
+      downloadLink.textContent = '查看说明';
+    }
     const viewEl = document.getElementById('web-views');
     const downloadEl = document.getElementById('web-downloads');
     try {
