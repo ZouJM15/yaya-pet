@@ -1,5 +1,6 @@
 import './style.css';
 import { APP_VERSION, getLatestRelease, isNewerVersion } from './releases';
+import { detectCurrentDownloadSupport } from './downloadSupport';
 import { MephistoAudio, type AudioChannel, type FixedAudioGroup } from './audio';
 import type { FixedSoundEffect } from './soundEffects';
 import { formatKeyBubbleLabel, normalizeKeyCode3D } from './scene3d/keyboardData';
@@ -297,6 +298,12 @@ class MephistoApp {
           </section>
           </div>
         </div>
+
+        <dialog class="web-download-dialog" id="web-download-dialog" aria-labelledby="web-download-dialog-title" aria-describedby="web-download-dialog-message">
+          <h2 id="web-download-dialog-title"></h2>
+          <p id="web-download-dialog-message"></p>
+          <button id="web-download-dialog-close" type="button">继续玩网页版</button>
+        </dialog>
 
         <!-- KuroCat Scheme-A 3-Tab Floating Context Menu -->
         <aside class="settings-popover kuro-menu collapsed" id="settings-popover">
@@ -2518,12 +2525,25 @@ class MephistoApp {
 
   private async loadWebStats(): Promise<void> {
     const downloadLink = document.getElementById('web-download-link') as HTMLAnchorElement;
+    const downloadDialog = document.getElementById('web-download-dialog') as HTMLDialogElement;
     const devMode = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true;
     downloadLink.href = devMode
       ? '/downloads/yaya-pet-windows-x64-setup.exe'
       : '/api/download';
     downloadLink.removeAttribute('aria-disabled');
-    downloadLink.textContent = `下载 Windows 版 v${APP_VERSION}`;
+    downloadLink.textContent = `下载 Windows x64 版 v${APP_VERSION}`;
+    document.getElementById('web-download-dialog-close')?.addEventListener('click', () => downloadDialog.close());
+    downloadLink.addEventListener('click', async (event) => {
+      event.preventDefault();
+      const support = await detectCurrentDownloadSupport();
+      if (support.supported) {
+        window.location.assign(downloadLink.href);
+        return;
+      }
+      document.getElementById('web-download-dialog-title')!.textContent = support.title;
+      document.getElementById('web-download-dialog-message')!.textContent = support.message;
+      downloadDialog.showModal();
+    });
     const viewEl = document.getElementById('web-views');
     const downloadEl = document.getElementById('web-downloads');
     try {

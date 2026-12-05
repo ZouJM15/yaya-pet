@@ -2026,6 +2026,48 @@ body:not(.tauri-mode) .web-dl {
 }
 body:not(.tauri-mode) .web-dl:hover { opacity: .88; }
 
+body:not(.tauri-mode) .web-download-dialog {
+  width: min(400px, calc(100vw - 32px));
+  max-width: none;
+  padding: 26px;
+  border: 1px solid var(--web-line);
+  border-radius: 20px;
+  background: var(--web-card);
+  color: var(--web-fg);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .38);
+  font-family: inherit;
+  text-align: left;
+}
+
+body:not(.tauri-mode) .web-download-dialog::backdrop {
+  background: rgba(5, 7, 8, .68);
+  backdrop-filter: blur(4px);
+}
+
+body:not(.tauri-mode) .web-download-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 21px;
+}
+
+body:not(.tauri-mode) .web-download-dialog p {
+  margin: 0 0 22px;
+  color: var(--web-fg-mute);
+  line-height: 1.65;
+}
+
+body:not(.tauri-mode) .web-download-dialog button {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--web-chip-on);
+  color: var(--web-chip-on-fg);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web {
   gap: 10px;
   height: 100% !important;
