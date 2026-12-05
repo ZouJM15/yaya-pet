@@ -1,6 +1,6 @@
 # 鸦鸦桌宠
 
-**当前版本：v1.0.1** · **桌面版：Windows x64** · **代码许可：MIT**
+**当前版本：v1.0.2** · **桌面版：Windows x64** · **代码许可：MIT**
 
 [访问官网](https://yaya.jamiezou.cn/) · [下载安装包](https://github.com/ZouJM15/yaya-pet/releases/latest) · [反馈问题](https://github.com/ZouJM15/yaya-pet/issues)
 
@@ -26,7 +26,7 @@
 
 当前仅提供 **Windows x64 安装包**。Mac、Windows ARM64 和 32 位 Windows 版本尚未发布；这些设备仍可打开[鸦鸦网页](https://yaya.jamiezou.cn/)体验。
 
-1. 从[鸦鸦官网](https://yaya.jamiezou.cn/)点击“下载 Windows 版”，或到 [GitHub Releases](https://github.com/ZouJM15/yaya-pet/releases/latest) 下载 `yaya-pet-windows-x64-setup.exe`。
+1. 从[鸦鸦官网](https://yaya.jamiezou.cn/)点击“下载 Windows 版”，或到 [GitHub Releases](https://github.com/ZouJM15/yaya-pet/releases/latest) 下载安装包，例如 `yaya-pet-v1.0.2-windows-x64-setup.exe`。
 2. 下载完成后，运行安装包并按照提示完成安装。
 3. 启动“鸦鸦桌宠”。后续可以在设置中使用“检查更新”。
 
