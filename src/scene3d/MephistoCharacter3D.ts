@@ -740,7 +740,7 @@ export class MephistoCharacter3D {
   private readonly lowerBeakPivot = new THREE.Group();
   private readonly beakGroup = new THREE.Group();
   private readonly tailGroup = new THREE.Group();
-  private readonly tuftGroup = new THREE.Group();
+  public readonly tuftGroup = new THREE.Group();
   private readonly torsoMesh: THREE.Mesh;
   private readonly restBodyPos: Float32Array;
   private readonly headBendWeights: Float32Array;

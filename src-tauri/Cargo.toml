@@ -1,6 +1,6 @@
 [package]
 name = "yaya-pet"
-version = "0.1.0"
+version = "1.0.0"
 description = "Yaya 3D Desktop Typing Pet"
 authors = ["Jamey"]
 edition = "2021"

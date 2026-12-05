@@ -106,22 +106,12 @@ fn set_window_bounds(window: tauri::WebviewWindow, x: i32, y: i32, width: u32, h
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let px = (x as f64 * scale).round() as i32;
     let py = (y as f64 * scale).round() as i32;
-    let pw = (width as f64 * scale).round() as i32;
-    let ph = (height as f64 * scale).round() as i32;
-
-    #[cfg(windows)]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
-        let hwnd = windows::Win32::Foundation::HWND(window.hwnd().map_err(|e| e.to_string())?.0);
-        unsafe { SetWindowPos(hwnd, None, px, py, pw, ph, SWP_NOACTIVATE | SWP_NOZORDER) }
-            .map_err(|e| e.to_string())
-    }
-
-    #[cfg(not(windows))]
-    {
-        window.set_position(tauri::PhysicalPosition::new(px, py)).map_err(|e| e.to_string())?;
-        window.set_size(tauri::PhysicalSize::new(pw as u32, ph as u32)).map_err(|e| e.to_string())
-    }
+    window
+        .set_size(tauri::LogicalSize::new(f64::from(width), f64::from(height)))
+        .map_err(|e| e.to_string())?;
+    window
+        .set_position(tauri::PhysicalPosition::new(px, py))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

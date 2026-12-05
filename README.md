@@ -1,8 +1,10 @@
 # 鸦鸦桌宠
 
-**当前版本：v0.1.0** · **桌面版：Windows x64** · **代码许可：MIT**
+**当前版本：v1.0.0** · **桌面版：Windows x64** · **代码许可：MIT**
 
 [访问官网](https://yaya.jamiezou.cn/) · [下载安装包](https://github.com/ZouJM15/yaya-pet/releases/latest) · [反馈问题](https://github.com/ZouJM15/yaya-pet/issues)
+
+[查看 v1.0.0 更新记录和从 v0.1.0 升级的方法](CHANGELOG.md)
 
 ## 项目介绍
 

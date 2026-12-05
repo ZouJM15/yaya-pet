@@ -49,6 +49,22 @@ impl PasswordDetector {
     ///
     /// We only inspect flags/labels — never the control's text or value.
     pub fn focused(&self) -> Option<RECT> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+
+        // The pet and its settings contain no desktop password fields. Skip their
+        // WebView2 accessibility tree, which can report stale focus during a toggle.
+        let foreground = unsafe { GetForegroundWindow() };
+        if foreground.0.is_null() {
+            return None;
+        }
+        let mut foreground_pid = 0;
+        unsafe { GetWindowThreadProcessId(foreground, Some(&mut foreground_pid)); }
+        if foreground_pid == std::process::id() {
+            return None;
+        }
+
         // Fast, zero-IPC Win32 ES_PASSWORD check first.
         if let Some(rect) = self.win32_es_password_focused() {
             return Some(rect);
@@ -59,6 +75,11 @@ impl PasswordDetector {
             Ok(el) => el,
             Err(_) => return None,
         };
+
+        // UIA can take time to answer. Discard results from a window that lost focus.
+        if unsafe { GetForegroundWindow() } != foreground {
+            return None;
+        }
 
         // Inspect the focused element directly.
         if self.element_is_password(automation, &element) {
@@ -397,6 +418,7 @@ pub fn password_mask_active(_: &PasswordDetector) -> bool {
 
 pub fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_skip_taskbar(true);
         let _ = window.set_ignore_cursor_events(false);
         let _ = window.unminimize();
         let _ = window.show();
@@ -413,7 +435,12 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&visibility_item, &settings, &reset, &quit])?;
 
-    let icon = tauri::include_image!("./icons/32x32.png");
+    for label in ["main", "settings"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.set_skip_taskbar(true);
+        }
+    }
+    let icon = tauri::include_image!("./icons/tray-icon.png");
     let visibility_for_menu = visibility_item.clone();
     let visibility_for_tray = visibility_item.clone();
     TrayIconBuilder::with_id("yaya")

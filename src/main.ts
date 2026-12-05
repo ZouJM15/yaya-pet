@@ -1,6 +1,8 @@
 import './style.css';
 import { APP_VERSION, getLatestRelease, isNewerVersion } from './releases';
 import { detectCurrentDownloadSupport } from './downloadSupport';
+import type { SettingsAction } from './desktopSettings';
+import { placeDesktopSettings } from './desktopLayout';
 import { MephistoAudio, type AudioChannel, type FixedAudioGroup } from './audio';
 import type { FixedSoundEffect } from './soundEffects';
 import { formatKeyBubbleLabel, normalizeKeyCode3D } from './scene3d/keyboardData';
@@ -31,7 +33,7 @@ import type {
 
 const PET_W = 360;
 const PET_H = 350;
-const POPOVER_W = 400;
+const LEGACY_STAGE_X = 400;
 const POPOVER_H = 448;
 // The visible bird and keyboard sit inside the transparent 350px canvas.
 const PET_TOP_TRANSPARENT = 42;
@@ -124,7 +126,7 @@ class MephistoApp {
   private scaleChangeTask: Promise<void> = Promise.resolve();
   private get petWidth(): number { return Math.round(PET_W * this.petScale); }
   private get petHeight(): number { return Math.round(PET_H * this.petScale); }
-  private get desktopWidth(): number { return this.petWidth + POPOVER_W * 2; }
+  private get desktopWidth(): number { return this.petWidth; }
   private get desktopHeight(): number { return Math.max(POPOVER_H, this.petHeight); }
 
   private clampPetWindowY(y: number, top: number, bottom: number): number {
@@ -184,8 +186,10 @@ class MephistoApp {
   // Stage-less desktop pet + popover + edge dock state
   private settingsOpen = false;
   private settingsStageOffsetY = 0;
+  private menuWindow: import('@tauri-apps/api/window').Window | null = null;
+  private settingsRevision = 0;
+  private settingsPublishFrame = 0;
   private settingsSwitchTask: Promise<void> = Promise.resolve();
-  private popoverSide: 'left' | 'right' = 'right';
   private edgeDock: EdgeDockSide = 'none';
   private edgeDockPreview: EdgeDockSide = 'none';
   private edgeDockPreviewY = 0;
@@ -210,6 +214,7 @@ class MephistoApp {
   private isApplyingDragPos = false;
   private dragPositionTask: Promise<void> | null = null;
   private isLeftMouseHeld = false;
+  private lastGlobalMouseAt = 0;
   private readonly lastKeyDispatch = new Map<string, { source: 'local' | 'global'; at: number }>();
   private programmaticWindowOp = false;
   private moveSettleTimer: number | null = null;
@@ -611,7 +616,8 @@ class MephistoApp {
                         <small data-audio-info="song"></small>
                       </div>
                       <div class="audio-item-actions">
-                        <label class="audio-upload-btn">上传<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="song" aria-label="上传歌声" /></label>
+                        <button type="button" class="audio-upload-btn" data-audio-pick="song" aria-label="上传歌声">上传</button>
+                        <input type="file" hidden accept="audio/*" data-audio-file="song" />
                         <button type="button" class="audio-clear-btn" data-audio-clear="song">清除</button>
                         <button type="button" class="kuro-mini-action accent" id="btn-song-sing">试唱</button>
                       </div>
@@ -622,7 +628,8 @@ class MephistoApp {
                         <small data-audio-info="caw"></small>
                       </div>
                       <div class="audio-item-actions">
-                        <label class="audio-upload-btn">上传<input type="file" class="hidden-file-input" accept="audio/*" data-audio-file="caw" aria-label="上传叫声" /></label>
+                        <button type="button" class="audio-upload-btn" data-audio-pick="caw" aria-label="上传叫声">上传</button>
+                        <input type="file" hidden accept="audio/*" data-audio-file="caw" />
                         <button type="button" class="audio-clear-btn" data-audio-clear="caw">清除</button>
                         <button type="button" class="kuro-mini-action accent" id="btn-caw-chirp">试叫</button>
                       </div>
@@ -929,7 +936,7 @@ class MephistoApp {
     this.stageCardEl.style.marginTop = `${this.settingsStageOffsetY}px`;
     localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
     await this.tauriWin.setPosition(new LogicalPosition(
-      Math.round(boundedStageX - POPOVER_W), Math.round(windowY)
+      Math.round(boundedStageX), Math.round(windowY)
     ));
   }
 
@@ -1018,6 +1025,54 @@ class MephistoApp {
     }
   }
 
+  private moveWindowFromLocalPointer(event: PointerEvent): void {
+    if (!this.tauriWin || this.dragMode === 'none' || !this.isLeftMouseHeld || (event.buttons & 1) === 0) return;
+    // Global hooks can be unavailable in another process. Pointer capture still gives the
+    // desktop window its own mouse moves, so dragging must work without the hook.
+    if (performance.now() - this.lastGlobalMouseAt < 50) return;
+    const screenX = event.screenX;
+    const screenY = event.screenY;
+    const mon = this.dragMonitors.find(m =>
+      screenX >= m.left && screenX <= m.right && screenY >= m.top && screenY <= m.bottom
+    ) ?? this.dragMonitors[0];
+    if (this.dragMode === 'pet') {
+      const now = performance.now();
+      const dt = Math.max(0.008, (now - this.dragLastMoveAt) / 1000);
+      this.scene3D.applyExternalCharacterDrag(screenX - this.dragLastScreenX, screenY - this.dragLastScreenY, dt);
+      this.dragLastScreenX = screenX;
+      this.dragLastScreenY = screenY;
+      this.dragLastMoveAt = now;
+    }
+    const nextWinX = screenX + this.dragOffsetX;
+    const nextStageY = screenY + this.dragOffsetY;
+    const stageY = mon ? this.clampPetWindowY(nextStageY, mon.top, mon.bottom) : nextStageY;
+    const windowY = mon ? clamp(stageY, mon.top, mon.bottom - this.desktopHeight) : stageY - this.settingsStageOffsetY;
+    this.settingsStageOffsetY = stageY - windowY;
+    this.stageCardEl.style.marginTop = `${this.settingsStageOffsetY}px`;
+    this.scheduleDragWindowPosition(
+      mon ? clamp(nextWinX, mon.left, mon.right - this.petWidth) : nextWinX,
+      windowY,
+    );
+  }
+
+  private async finishDragWithoutGlobalEvent(): Promise<void> {
+    if (this.dragMode === 'none') return;
+    await this.dragPositionTask;
+    if (!this.hasActiveDrag()) return;
+    const wasPet = this.dragMode === 'pet' || this.dragMode === 'edge';
+    this.dragMode = 'none';
+    this.pendingDragPos = null;
+    this.edgeDockPreview = 'none';
+    this.edgeDockPreviewMon = null;
+    this.scene3D.setEdgeDockPreview('none');
+    if (wasPet) this.scene3D.finishExternalCharacterDrag();
+    if (this.edgeDock === 'none') await this.settleWindowPositionAfterDrag();
+  }
+
+  private hasActiveDrag(): boolean {
+    return this.dragMode !== 'none';
+  }
+
   /**
    * Glide the window to its final position instead of snapping. Letting go of a dragged bird at the
    * edge used to teleport the window the last stretch to the bezel — that jump, right on top of the
@@ -1039,7 +1094,7 @@ class MephistoApp {
     localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
 
     const win = this.tauriWin;
-    const toWinX = boundedX - POPOVER_W;
+    const toWinX = boundedX;
     let fromWinX = toWinX;
     try {
       const scale = await win.scaleFactor();
@@ -1079,7 +1134,7 @@ class MephistoApp {
     if (prevMode === 'pet') this.scene3D.setExternalDragActive(false);
 
     this.edgePullActive = false;
-    this.settingsOpen = false;
+    if (this.settingsOpen) await this.setSettingsOpen(false);
     this.hoverActionHovered = false;
     this.clearGearDwell();
 
@@ -1145,7 +1200,7 @@ class MephistoApp {
       const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
       const scale = await win.scaleFactor();
       const pos = await win.outerPosition();
-      const stageX = pos.x / scale + POPOVER_W;
+      const stageX = pos.x / scale;
       const stageY = pos.y / scale + this.settingsStageOffsetY;
       const monitors = await availableMonitors();
       const matched = monitors.find((m) => {
@@ -1227,9 +1282,11 @@ class MephistoApp {
     for (const channel of ['song', 'caw'] as AudioChannel[]) {
       const clip = this.audio.getClip(channel);
       const file = document.querySelector<HTMLInputElement>(`[data-audio-file="${channel}"]`);
+      const pick = document.querySelector<HTMLButtonElement>(`[data-audio-pick="${channel}"]`);
       const clear = document.querySelector<HTMLButtonElement>(`[data-audio-clear="${channel}"]`);
       const info = document.querySelector<HTMLElement>(`[data-audio-info="${channel}"]`);
       if (file) file.disabled = channel === 'song' && singing;
+      if (pick) pick.disabled = channel === 'song' && singing;
       if (clear) { clear.disabled = !clip || (channel === 'song' && singing); }
       if (info) info.textContent = clip
         ? `${clip.name} · ${clip.duration.toFixed(1)}s`
@@ -1265,6 +1322,8 @@ class MephistoApp {
       });
     });
     document.querySelectorAll<HTMLInputElement>('[data-audio-file]').forEach(input => {
+      const pick = document.querySelector<HTMLButtonElement>(`[data-audio-pick="${input.dataset.audioFile}"]`);
+      pick?.addEventListener('click', () => input.click());
       input.addEventListener('change', async () => {
         const file = input.files?.[0];
         if (!file) return;
@@ -1320,18 +1379,12 @@ class MephistoApp {
     // Click anywhere outside the menu and it collapses — same muscle memory as KuroCat.
     // Capture phase so it also fires when the click lands on the pet, the stage or empty street.
     document.addEventListener('pointerdown', (e) => {
-      if (!this.settingsOpen || this.isRecordingPeckKey) return;
+      if (e.button !== 0 || !this.settingsOpen || this.isRecordingPeckKey) return;
       const target = e.target as Node | null;
       if (!target) return;
       if (this.popoverEl.contains(target) || this.gearBtnEl.contains(target)) return;
       void this.setSettingsOpen(false);
     }, true);
-
-    // Clicking another window / the desktop takes focus away in Tauri, which never reaches the
-    // DOM as a pointer event — without this the menu would stay pinned open over other apps.
-    window.addEventListener('blur', () => {
-      if (this.settingsOpen && !this.isRecordingPeckKey) void this.setSettingsOpen(false);
-    });
 
     // Collapsible cards inside KuroCat-style menu
     document.querySelectorAll<HTMLButtonElement>('[data-collapse-toggle]').forEach((head) => {
@@ -1367,13 +1420,6 @@ class MephistoApp {
         await invoke('quit_app').catch(() => {});
       } else {
         void this.setSettingsOpen(false);
-      }
-    });
-
-    // Popover header dragging when open in Tauri
-    document.getElementById('popover-header')!.addEventListener('mousedown', (e) => {
-      if (e.button === 0 && !(e.target as Element)?.closest('button')) {
-        void this.beginCustomWindowDrag('keyboard', e.clientX, e.clientY, true);
       }
     });
 
@@ -1644,7 +1690,7 @@ class MephistoApp {
       const { invoke } = await import('@tauri-apps/api/core');
       const { LogicalPosition } = await import('@tauri-apps/api/dpi');
       const [pos, dpi, monitors] = await Promise.all([win.outerPosition(), win.scaleFactor(), availableMonitors()]);
-      const oldX = pos.x / dpi + POPOVER_W;
+      const oldX = pos.x / dpi;
       const oldY = pos.y / dpi + this.settingsStageOffsetY;
       const cx = (oldX + oldWidth / 2) * dpi;
       const cy = (oldY + oldHeight / 2) * dpi;
@@ -1668,12 +1714,12 @@ class MephistoApp {
         const windowY = clamp(stageY, top, bottom - this.desktopHeight);
         try {
           await invoke('set_window_bounds', {
-            x: Math.round(stageX - POPOVER_W), y: Math.round(windowY),
+            x: Math.round(stageX), y: Math.round(windowY),
             width: this.desktopWidth, height: this.desktopHeight,
           });
         } catch {
           await this.resizeTauriWindowSafely(win, this.desktopWidth, this.desktopHeight);
-          await win.setPosition(new LogicalPosition(Math.round(stageX - POPOVER_W), Math.round(windowY)));
+          await win.setPosition(new LogicalPosition(Math.round(stageX), Math.round(windowY)));
         }
         this.settingsStageOffsetY = stageY - windowY;
         localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
@@ -1692,33 +1738,118 @@ class MephistoApp {
   }
 
   private async applySettingsOpen(open: boolean): Promise<void> {
-    // The computer needs the menu and the pet side by side, so it first walks the
-    // bird back from the screen edge. The web sheet simply floats on top of it.
-    if (this.isTauri && this.edgeDock !== 'none' && open) {
-      await this.returnFromEdgeDock();
+    if (!this.isTauri || !this.menuWindow || this.settingsOpen === open) return;
+    if (open) {
+      if (this.edgeDock !== 'none') await this.returnFromEdgeDock();
+      await this.positionSettingsWindow();
+      this.settingsOpen = true;
+      try {
+        await this.publishSettings();
+        await this.menuWindow.show();
+        await this.menuWindow.setFocus();
+      } catch (error) {
+        this.settingsOpen = false;
+        await this.menuWindow.hide().catch(() => {});
+        throw error;
+      }
+    } else {
+      this.settingsOpen = false;
+      this.isRecordingPeckKey = false;
+      await this.menuWindow.hide();
     }
-    if (this.settingsOpen === open) return;
-
-    if (open && this.isTauri && this.tauriWin) {
-      const win = this.tauriWin;
-      const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
-      const scale = await win.scaleFactor();
-      const pos = await win.outerPosition();
-      const monitors = await availableMonitors();
-      const mon = (await currentMonitor()) ?? monitors[0];
-      const work = mon?.workArea ?? (mon ? { position: mon.position, size: mon.size } : null);
-      const monLeft = work ? work.position.x / scale : 0;
-      const monRight = work ? (work.position.x + work.size.width) / scale : 1920;
-      const stageX = pos.x / scale + POPOVER_W;
-      const roomRight = monRight - (stageX + this.petWidth + POPOVER_W);
-      const roomLeft = stageX - POPOVER_W - monLeft;
-      this.popoverSide = roomRight >= 0 || roomRight >= roomLeft ? 'right' : 'left';
-      await win.setIgnoreCursorEvents(false);
-      this.nativeIgnoreCursor = false;
-    }
-
-    this.settingsOpen = open;
     this.syncUIState();
+  }
+
+  private async positionSettingsWindow(): Promise<void> {
+    const pet = this.tauriWin;
+    const menu = this.menuWindow;
+    if (!pet || !menu) return;
+    const { availableMonitors, currentMonitor } = await import('@tauri-apps/api/window');
+    const { PhysicalPosition, PhysicalSize } = await import('@tauri-apps/api/dpi');
+    const [origin, scale, monitors] = await Promise.all([
+      pet.innerPosition(), pet.scaleFactor(), availableMonitors(),
+    ]);
+    const stage = this.stageCardEl.getBoundingClientRect();
+    const x = origin.x + stage.left * scale;
+    const y = origin.y + stage.top * scale;
+    const petW = stage.width * scale;
+    const petH = stage.height * scale;
+    const cx = x + petW / 2;
+    const cy = y + petH / 2;
+    const monitor = monitors.find(({ position, size }) => cx >= position.x &&
+      cx < position.x + size.width && cy >= position.y && cy < position.y + size.height)
+      ?? await currentMonitor();
+    if (!monitor) return;
+    const area = monitor.workArea ?? monitor;
+    const dpi = monitor.scaleFactor;
+    const placement = placeDesktopSettings(
+      { x, y, width: petW, height: petH },
+      { x: area.position.x, y: area.position.y, width: area.size.width, height: area.size.height }, dpi,
+    );
+    const position = new PhysicalPosition(placement.x, placement.y);
+    await menu.setPosition(position);
+    await menu.setSize(new PhysicalSize(placement.width, placement.height));
+    await menu.setPosition(position);
+  }
+
+  private async publishSettings(): Promise<void> {
+    const { sendSettings } = await import('./desktopSettings');
+    const clone = this.popoverEl.cloneNode(true) as HTMLElement;
+    clone.classList.remove('collapsed');
+    const inputs = this.popoverEl.querySelectorAll('input');
+    clone.querySelectorAll('input').forEach((input, index) => {
+      if (input.type !== 'file') input.setAttribute('value', inputs[index].value);
+    });
+    return sendSettings(clone.outerHTML, this.isRecordingPeckKey, ++this.settingsRevision);
+  }
+
+  private scheduleSettingsSnapshot(): void {
+    if (!this.settingsOpen || this.settingsPublishFrame) return;
+    this.settingsPublishFrame = window.setTimeout(() => {
+      this.settingsPublishFrame = 0;
+      if (this.settingsOpen) void this.publishSettings().catch(console.warn);
+    }, 16);
+  }
+
+  private handleSettingsAction(action: SettingsAction): void {
+    if (!this.settingsOpen) return;
+    if (action.type === 'close') {
+      void this.setSettingsOpen(false);
+      return;
+    }
+    if (action.type === 'key') {
+      if (this.isRecordingPeckKey && action.code) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: action.code }));
+      }
+      return;
+    }
+    let target: Element | undefined = this.popoverEl;
+    for (const index of action.path ?? []) target = target?.children[index];
+    if (action.type === 'reorder' && target instanceof HTMLElement) {
+      const from = this.presets.findIndex(item => item.id === action.value);
+      const to = this.presets.findIndex(item => item.id === target.dataset.presetId);
+      if (from >= 0 && to >= 0 && from !== to) {
+        const [preset] = this.presets.splice(from, 1);
+        this.presets.splice(to, 0, preset);
+        this.renderPresetList();
+        this.savePreferences();
+      }
+    } else if (action.type === 'click' && target instanceof HTMLElement) {
+      if (target.matches('button, [data-preset-id]')) target.click();
+    } else if ((action.type === 'input' || action.type === 'change') &&
+               target instanceof HTMLInputElement && !target.disabled) {
+      if (target.type === 'file') {
+        if (!action.file || action.file.data.length > Math.ceil(8 * 1024 * 1024 / 3) * 4) return;
+        const bytes = Uint8Array.from(atob(action.file.data), char => char.charCodeAt(0));
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([bytes], action.file.name, { type: action.file.mime }));
+        target.files = transfer.files;
+      } else if (action.value !== undefined) {
+        target.value = action.value;
+      }
+      target.dispatchEvent(new Event(action.type, { bubbles: true }));
+    }
+    this.scheduleSettingsSnapshot();
   }
 
   private async returnFromEdgeDock(): Promise<void> {
@@ -1730,7 +1861,7 @@ class MephistoApp {
       const pos = await win.outerPosition();
       const stageY = pos.y / scale + this.settingsStageOffsetY;
       const monitors = await availableMonitors();
-      const stageX = pos.x / scale + POPOVER_W;
+      const stageX = pos.x / scale;
       const matched = monitors.find((m) => {
         const mx = m.position.x / scale;
         const my = m.position.y / scale;
@@ -1759,7 +1890,7 @@ class MephistoApp {
     this.edgeDock = dock;
     this.edgePullActive = false;
     if (dock !== 'none') {
-      this.settingsOpen = false;
+      if (this.settingsOpen) await this.setSettingsOpen(false);
       this.hoverActionHovered = false;
       this.clearGearDwell();
     }
@@ -1821,7 +1952,7 @@ class MephistoApp {
 
       const petW = this.petWidth;
       const petH = this.petHeight;
-      const petLeft = winX + POPOVER_W;
+      const petLeft = winX;
       const petRight = petLeft + petW;
       const petCenterX = petLeft + petW * 0.5;
       const stageY = winY + this.settingsStageOffsetY;
@@ -1921,6 +2052,8 @@ class MephistoApp {
       const label = document.createElement('span');
       label.textContent = item.name;
       pill.appendChild(label);
+      pill.draggable = this.isTauri;
+      if (this.isTauri) pill.addEventListener('click', () => this.applyPresetItem(item));
 
       let pressTimer: number | null = null;
       let dragging = false;
@@ -2035,6 +2168,7 @@ class MephistoApp {
   }
 
   private syncUIState(): void {
+    this.scheduleSettingsSnapshot();
     this.savePreferences();
 
     const petW = this.petWidth;
@@ -2049,15 +2183,12 @@ class MephistoApp {
 
     const docked = this.edgeDock !== 'none';
     this.workspaceEl.classList.toggle('edge-docked', docked);
-    this.workspaceEl.classList.toggle('popover-left', this.popoverSide === 'left');
-    this.workspaceEl.classList.toggle('popover-right', this.popoverSide !== 'left');
     // In the browser the settings are part of the page, so this class only ever
     // applies to the desktop window.
-    const popoverHidden = this.isTauri ? docked || !this.settingsOpen : false;
+    const popoverHidden = this.isTauri;
     this.popoverEl.classList.toggle('collapsed', popoverHidden);
     // Narrow layout only: lets the 3D host retreat into the upper half while the
     // bottom sheet is up, so the bird stays visible above the menu.
-    this.workspaceEl.classList.toggle('sheet-open', this.isTauri && !docked && this.settingsOpen);
     this.gearBtnEl.classList.toggle('hidden', docked);
     this.gearBtnEl.classList.toggle('active', !docked && this.settingsOpen);
     this.gearBtnEl.classList.toggle('visible', !docked && (this.settingsOpen || this.hoverActionHovered || this.gearDwellVisible));
@@ -2860,12 +2991,39 @@ class MephistoApp {
   private async initTauriBridge(): Promise<void> {
     try {
       const { listen } = await import('@tauri-apps/api/event');
-      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      const { getCurrentWindow, Window: TauriWindow } = await import('@tauri-apps/api/window');
+      const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
       const { invoke } = await import('@tauri-apps/api/core');
       const win = getCurrentWindow();
+      await getCurrentWebviewWindow().setZoom(1).catch(error => {
+        console.warn('Unable to restore desktop webview zoom:', error);
+      });
       this.tauriWin = win;
+      this.menuWindow = await TauriWindow.getByLabel('settings');
+      await listen<SettingsAction>('settings-action', ({ payload }) => this.handleSettingsAction(payload), { target: 'main' });
+      await listen('settings-ready', () => this.scheduleSettingsSnapshot(), { target: 'main' });
+      new MutationObserver(() => this.scheduleSettingsSnapshot()).observe(this.popoverEl, {
+        subtree: true, attributes: true, childList: true, characterData: true,
+      });
       void this.refreshWindowTopmost();
       window.setInterval(() => { void this.refreshWindowTopmost(); }, 1000);
+
+      this.stageCardEl.addEventListener('pointerdown', event => {
+        if (event.button === 0) this.isLeftMouseHeld = true;
+      }, true);
+      window.addEventListener('pointermove', event => this.moveWindowFromLocalPointer(event));
+      window.addEventListener('pointerup', () => {
+        this.isLeftMouseHeld = false;
+        window.setTimeout(() => { void this.finishDragWithoutGlobalEvent(); }, 80);
+      });
+      window.addEventListener('pointercancel', () => {
+        this.isLeftMouseHeld = false;
+        void this.finishDragWithoutGlobalEvent();
+      });
+      window.addEventListener('blur', () => {
+        this.isLeftMouseHeld = false;
+        void this.finishDragWithoutGlobalEvent();
+      });
 
       // Alt+drag fallback anywhere on stage
       this.stageCardEl.addEventListener('mousedown', (e) => {
@@ -2875,6 +3033,7 @@ class MephistoApp {
       });
 
       await win.onMoved(() => {
+        if (this.settingsOpen && this.dragMode === 'none') void this.positionSettingsWindow().catch(console.warn);
         if (this.programmaticWindowOp || this.dragMode !== 'none') return;
         if (this.moveSettleTimer !== null) window.clearTimeout(this.moveSettleTimer);
         this.moveSettleTimer = window.setTimeout(() => {
@@ -2887,6 +3046,7 @@ class MephistoApp {
         if (!this.isRecordingPeckKey) this.dispatchKey(ev.payload);
       });
       await listen<MouseEventPayload & { clientX: number; clientY: number }>('global-mouse', (ev) => {
+        this.lastGlobalMouseAt = performance.now();
         this.dispatchMouseMove(ev.payload);
         const { clientX, clientY, screenX, screenY } = ev.payload;
 
@@ -2906,9 +3066,9 @@ class MephistoApp {
             );
             // Live KuroCat-style Edge-Peek preview while dragging; snaps cleanly on release instead of hijacking mid-drag.
             let nextPreview: EdgeDockSide = 'none';
-            if (!hasLeftNeighbor && (nextWinX + POPOVER_W + 105 <= mon.left + 22 || screenX <= mon.left + 20)) {
+            if (!hasLeftNeighbor && (nextWinX + 105 <= mon.left + 22 || screenX <= mon.left + 20)) {
               nextPreview = 'left';
-            } else if (!hasRightNeighbor && (nextWinX + POPOVER_W + 255 >= mon.right - 22 || screenX >= mon.right - 20)) {
+            } else if (!hasRightNeighbor && (nextWinX + 255 >= mon.right - 22 || screenX >= mon.right - 20)) {
               nextPreview = 'right';
             }
             this.edgeDockPreview = nextPreview;
@@ -2937,7 +3097,7 @@ class MephistoApp {
           this.settingsStageOffsetY = stageY - windowY;
           this.stageCardEl.style.marginTop = `${this.settingsStageOffsetY}px`;
           this.scheduleDragWindowPosition(
-            mon ? clamp(nextWinX, mon.left - POPOVER_W, mon.right - this.petWidth - POPOVER_W) : nextWinX,
+            mon ? clamp(nextWinX, mon.left, mon.right - this.petWidth) : nextWinX,
             windowY
           );
           if (this.nativeIgnoreCursor) {
@@ -2997,7 +3157,13 @@ class MephistoApp {
       await listen<boolean>('privacy-mode', (ev) => {
         this.setPrivacyMode(Boolean(ev.payload), true);
       });
-      await listen<boolean>('input-status', ev => { this.nativeInputReady = ev.payload; });
+      await listen<boolean>('input-status', ev => {
+        this.nativeInputReady = ev.payload;
+        if (!ev.payload) {
+          this.nativeIgnoreCursor = false;
+          void win.setIgnoreCursorEvents(false).catch(() => {});
+        }
+      });
       await listen<string>('desktop-action', async ev => {
         if (ev.payload === 'settings') {
           await this.setSettingsOpen(true);
@@ -3015,10 +3181,15 @@ class MephistoApp {
       });
       await listen<boolean>('desktop-visibility', ev => {
         if (ev.payload) this.nativeIgnoreCursor = false;
+        else if (this.settingsOpen) void this.setSettingsOpen(false);
         this.scene3D.setPaused(!ev.payload);
       });
 
       this.nativeInputReady = await invoke<boolean>('desktop_ready');
+      if (!this.nativeInputReady) {
+        this.nativeIgnoreCursor = false;
+        await win.setIgnoreCursorEvents(false).catch(() => {});
+      }
       this.autostartEnabled = await invoke<boolean>('autostart_enabled').catch(() => false);
       this.syncUIState();
       this.programmaticWindowOp = true;
@@ -3030,7 +3201,7 @@ class MephistoApp {
         const pos = await win.outerPosition();
         const alreadyFixed = localStorage.getItem('mephisto-fixed-workspace') === '1';
         const savedOffsetY = alreadyFixed ? Number(localStorage.getItem('mephisto-stage-offset-y') ?? 0) || 0 : 0;
-        const requestedStageX = pos.x / scale + (alreadyFixed ? POPOVER_W : 0);
+        const requestedStageX = pos.x / scale + (alreadyFixed && localStorage.getItem('yaya-independent-settings') !== '1' ? LEGACY_STAGE_X : 0);
         const requestedStageY = pos.y / scale + savedOffsetY;
         const monitors = await availableMonitors();
         const matched = monitors.find((m) => {
@@ -3051,14 +3222,15 @@ class MephistoApp {
         this.syncUIState();
         try {
           await invoke('set_window_bounds', {
-            x: Math.round(stageX - POPOVER_W), y: Math.round(windowY),
+            x: Math.round(stageX), y: Math.round(windowY),
             width: this.desktopWidth, height: this.desktopHeight,
           });
         } catch {
           await this.resizeTauriWindowSafely(win, this.desktopWidth, this.desktopHeight);
-          await win.setPosition(new LogicalPosition(Math.round(stageX - POPOVER_W), Math.round(windowY)));
+          await win.setPosition(new LogicalPosition(Math.round(stageX), Math.round(windowY)));
         }
         localStorage.setItem('mephisto-fixed-workspace', '1');
+        localStorage.setItem('yaya-independent-settings', '1');
         localStorage.setItem('mephisto-stage-offset-y', String(this.settingsStageOffsetY));
       } finally {
         window.setTimeout(() => { this.programmaticWindowOp = false; }, 140);
@@ -3067,6 +3239,7 @@ class MephistoApp {
 
       await win.onCloseRequested(async e => {
         e.preventDefault();
+        await this.setSettingsOpen(false);
         this.scene3D.setPaused(true);
         await win.hide();
       });
@@ -3089,4 +3262,8 @@ class MephistoApp {
 
 }
 
-new MephistoApp();
+if (('__TAURI_INTERNALS__' in window) && new URLSearchParams(location.search).has('desktop-settings')) {
+  void import('./desktopSettings').then(({ mountDesktopSettings }) => mountDesktopSettings());
+} else {
+  new MephistoApp();
+}

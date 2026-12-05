@@ -452,6 +452,7 @@ export class MephistoScene3D {
           this.pointerDownX = e.clientX;
           this.pointerDownY = e.clientY;
           this.windowDragPointer = e.pointerId;
+          dom.setPointerCapture(e.pointerId);
           this.windowDragStartX = e.clientX;
           this.windowDragStartY = e.clientY;
           this.windowDragMode = 'peripheral';
@@ -939,10 +940,6 @@ export class MephistoScene3D {
     this.syncBehavior();
     if (this.callbacks.onCharacterDragStart) {
       this.externalCharDrag = true;
-      if (this.heldPointer !== null && this.renderer.domElement.hasPointerCapture(this.heldPointer)) {
-        this.renderer.domElement.releasePointerCapture(this.heldPointer);
-      }
-      this.heldPointer = null;
       this.controls.enabled = true;
       this.isPointerDown = false;
       this.callbacks.onCharacterDragStart(clientX, clientY);
@@ -1055,7 +1052,10 @@ export class MephistoScene3D {
   private triggerWindowDrag(clientX: number, clientY: number): void {
     this.clearWindowDragState();
     this.cancelSingleClick();
-    this.isPointerDown = false;
+    // Keep the keyboard press hittable until pointerup. Starting the native drag
+    // awaits monitor/window queries; clearing this now lets transparent hit testing
+    // pass the pointer through the window before dragMode becomes active.
+    this.isPointerDown = true;
     this.pointerDragged = true;
     this.suppressClickUntil = performance.now() + 500;
     this.controls.enabled = true;
@@ -1158,7 +1158,7 @@ export class MephistoScene3D {
   private computeNormalCameraMetrics(): { dist: number; zDistToBird: number; centerX: number } {
     const span = this.peripherals.getDeskSpan();
     const refAspect = 360 / 350;
-    const aspect = this.edgeDock === 'none' ? Math.max(0.55, this.camera.aspect) : refAspect;
+    const aspect = this.edgeDock === 'none' ? Math.max(0.1, this.camera.aspect) : refAspect;
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const tanHalfV = Math.tan(vFovRad * 0.5);
     const tanHalfH = tanHalfV * aspect;
@@ -1169,14 +1169,16 @@ export class MephistoScene3D {
     const baseDist = layout === '108' ? 9.7 : layout === '98' ? 8.95 : 8.1;
     const refHalfW = layout === '108' ? 1.98 : layout === '98' ? 1.79 : 1.56;
     const referenceFovScale = Math.tan(THREE.MathUtils.degToRad(11)) / tanHalfV;
-    const desiredHalfW = Math.max(refHalfW, span.width * 0.5 + 0.14);
+    const centerX = span.centerX * this.centerBias;
+    const centerOffset = Math.abs(span.centerX - centerX);
+    const desiredHalfW = Math.max(refHalfW, span.width * 0.5 + centerOffset + 0.14);
     const desiredHalfH = 1.44;
     const distForW = desiredHalfW / tanHalfH;
     const distForH = desiredHalfH / tanHalfV;
     // Overall size is controlled by the viewport/window, preserving this framing.
     const dist = Math.max(baseDist * referenceFovScale, distForW, distForH);
     const zDistToBird = DEFAULT_CAM_TARGET_BASE.z + DEFAULT_CAM_DIR.z * dist - MEPHISTO_REST_Z;
-    return { dist, zDistToBird, centerX: span.centerX * this.centerBias };
+    return { dist, zDistToBird, centerX };
   }
 
   private computeIdealCamera(): void {
@@ -2177,6 +2179,33 @@ export class MephistoScene3D {
     };
   }
 
+  private fitHeldTuftInView(dt: number): void {
+    let targetZoom = 1;
+    if (this.behavior.held || this.behavior.state === 'grabbed') {
+      const tuft = this.character.tuftGroup;
+      tuft.updateWorldMatrix(true, true);
+      this.camera.updateMatrixWorld();
+      this.tmpBox.setFromObject(tuft);
+      if (!this.tmpBox.isEmpty()) {
+        let top = 0;
+        const { min, max } = this.tmpBox;
+        for (const x of [min.x, max.x]) {
+          for (const z of [min.z, max.z]) {
+            top = Math.max(top, this.tmpCorner.set(x, max.y, z).project(this.camera).y);
+          }
+        }
+        if (top > 0) targetZoom = Math.min(1, 0.91 * this.camera.zoom / top);
+      }
+    }
+    const zoom = targetZoom < this.camera.zoom
+      ? targetZoom
+      : THREE.MathUtils.lerp(this.camera.zoom, targetZoom, 1 - Math.exp(-8 * dt));
+    if (Math.abs(zoom - this.camera.zoom) > 0.00001) {
+      this.camera.zoom = Math.abs(zoom - 1) < 0.001 ? 1 : zoom;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   private fitPullingKeyboardInView(): void {
     const root = this.peripherals.root;
     if (!root.visible) return;
@@ -2251,6 +2280,7 @@ export class MephistoScene3D {
         this.edgePreview !== 'none' ||
         this.edgePreviewBlend > 0.01 ||
         this.resettingCamera ||
+        this.camera.zoom !== 1 ||
         this.isPointerDown ||
         this.feathers.length > 0 ||
         this.moodSprites.length > 0 ||
@@ -2338,6 +2368,7 @@ export class MephistoScene3D {
       }
 
       this.controls.update();
+      this.fitHeldTuftInView(dt);
       this.fitPullingKeyboardInView();
       this.renderer.render(this.scene, this.camera);
 

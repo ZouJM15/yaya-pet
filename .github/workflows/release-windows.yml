@@ -1,0 +1,91 @@
+name: Release Windows v1.0.0
+
+on:
+  push:
+    branches: [codex/release-v1.0.0]
+
+concurrency:
+  group: windows-v1.0.0
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal
+      - run: npm ci
+      - run: npm test
+      - name: Build and verify Windows installer
+        shell: pwsh
+        run: |
+          npm run tauri -- build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*_1.0.0_x64-setup.exe')
+          if ($installer.Count -ne 1) { throw 'Expected exactly one Windows x64 v1.0.0 installer.' }
+          if ($installer[0].VersionInfo.ProductVersion -notmatch '^1\.0\.0(?:\.0)?$') { throw 'Installer version is incorrect.' }
+          Add-Type -AssemblyName System.Drawing
+          $exe = (Resolve-Path src-tauri/target/release/yaya-pet.exe).Path
+          $appIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap()
+          $installerIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($installer[0].FullName).ToBitmap()
+          if ($installerIcon.Size -ne $appIcon.Size) { throw 'Installer icon does not match the app icon size.' }
+          $matching = 0
+          for ($y = 0; $y -lt $appIcon.Height; $y++) {
+            for ($x = 0; $x -lt $appIcon.Width; $x++) {
+              if ($appIcon.GetPixel($x, $y).ToArgb() -eq $installerIcon.GetPixel($x, $y).ToArgb()) { $matching++ }
+            }
+          }
+          if ($matching -lt $appIcon.Width * $appIcon.Height * 0.9) { throw 'Installer icon does not match the app icon.' }
+          Copy-Item -LiteralPath $installer[0].FullName -Destination yaya-pet-windows-x64-setup.exe
+          $hash = (Get-FileHash yaya-pet-windows-x64-setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content SHA256SUMS.txt "$hash  yaya-pet-windows-x64-setup.exe" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yaya-windows-x64-v1.0.0
+          path: |
+            yaya-pet-windows-x64-setup.exe
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: yaya-windows-x64-v1.0.0
+          path: dist-release
+      - name: Publish the same installer on the website and GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist-release && sha256sum --check SHA256SUMS.txt)
+          git fetch origin main
+          git merge-base --is-ancestor origin/main HEAD
+          cp dist-release/yaya-pet-windows-x64-setup.exe public/downloads/
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- public/downloads/yaya-pet-windows-x64-setup.exe
+          git commit -m 'Publish the Windows x64 v1.0.0 installer'
+          release_commit=$(git rev-parse HEAD)
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
+          awk '/^## v1\.0\.0/{enabled=1;next} /^## /&&enabled{exit} enabled' CHANGELOG.md > dist-release/notes.md
+          gh release create v1.0.0 dist-release/yaya-pet-windows-x64-setup.exe dist-release/SHA256SUMS.txt \
+            --draft --target "$release_commit" --title '鸦鸦桌宠 v1.0.0' --notes-file dist-release/notes.md
+          git push origin HEAD:refs/heads/main
+          gh release edit v1.0.0 --draft=false --latest

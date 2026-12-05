@@ -61,14 +61,31 @@ body.tauri-mode #app {
 body.tauri-mode .pet-workspace {
   position: relative;
   display: block;
-  width: var(--desktop-width, 1160px);
+  width: var(--desktop-width, 360px);
   height: var(--desktop-height, 448px);
+  max-width: 100%;
+  max-height: 100%;
 }
 
 body.tauri-mode .pet-stage {
   position: absolute;
-  left: 400px;
+  left: 0;
   top: 0;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+body.desktop-settings-mode #settings-popover.kuro-menu {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  flex-basis: 100%;
+}
+
+html:has(> body.desktop-settings-mode),
+body.desktop-settings-mode,
+body.desktop-settings-mode #app {
+  overflow: clip;
 }
 
 body.tauri-mode .web-shell { display: none !important; }
@@ -200,9 +217,6 @@ body.tauri-mode .settings-popover {
   position: absolute;
   top: 0;
 }
-
-body.tauri-mode .popover-left .settings-popover { left: 0; }
-body.tauri-mode .popover-right .settings-popover { left: calc(400px + var(--pet-width, 360px)); }
 
 .settings-popover.collapsed {
   visibility: hidden;
@@ -391,14 +405,6 @@ body.tauri-mode .popover-right .settings-popover { left: calc(400px + var(--pet-
   gap: 6px;
 }
 
-.hidden-file-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
 .audio-upload-btn {
   display: inline-flex;
   align-items: center;
@@ -523,16 +529,6 @@ body.tauri-mode .popover-right .settings-popover { left: calc(400px + var(--pet-
   flex-direction: column;
   gap: 6px;
   font-size: 12px;
-}
-
-body.tauri-mode .popover-left .settings-popover.kuro-menu {
-  left: 88px;
-  top: 4px;
-}
-
-body.tauri-mode .popover-right .settings-popover.kuro-menu {
-  left: calc(406px + var(--pet-width, 360px));
-  top: 4px;
 }
 
 .kuro-header-row {
