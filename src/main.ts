@@ -1,5 +1,5 @@
 import './style.css';
-import { APP_VERSION, getLatestRelease, isNewerVersion } from './releases';
+import { APP_VERSION } from './releases';
 import { detectCurrentDownloadSupport } from './downloadSupport';
 import type { SettingsAction } from './desktopSettings';
 import { placeDesktopSettings } from './desktopLayout';
@@ -230,7 +230,6 @@ class MephistoApp {
   private statusSummaryEl!: HTMLElement;
   private keyCountEl!: HTMLElement;
   private apmValEl!: HTMLElement;
-  private availableReleaseUrl: string | null = null;
 
   constructor() {
     this.restorePreferences();
@@ -715,7 +714,7 @@ class MephistoApp {
 
           <footer class="kuro-footer">
             <span class="stage-status-line" id="stage-status-line"></span>
-            <button class="kuro-update-btn" id="btn-check-update" type="button">检查更新 v${APP_VERSION}</button>
+            <button class="kuro-update-btn" id="btn-check-update" type="button">检查并更新 v${APP_VERSION}</button>
             <button class="kuro-quit-btn" id="btn-quit-app" type="button">退出</button>
           </footer>
         </aside>
@@ -2720,26 +2719,23 @@ class MephistoApp {
 
   private async checkForUpdates(): Promise<void> {
     const button = document.getElementById('btn-check-update') as HTMLButtonElement;
-    if (this.availableReleaseUrl) {
-      if (this.isTauri) {
-        const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('open_release_page', { url: this.availableReleaseUrl }).catch(() => {
-          button.textContent = '打开失败，重试';
-        });
-      } else window.open(this.availableReleaseUrl, '_blank', 'noopener,noreferrer');
-      return;
-    }
+    if (!this.isTauri || button.disabled) return;
     button.disabled = true;
     button.textContent = '正在检查…';
+    button.removeAttribute('title');
     try {
-      const release = await getLatestRelease();
-      if (release && isNewerVersion(release.version)) {
-        this.availableReleaseUrl = release.url;
-        button.textContent = `发现 v${release.version} · 下载`;
-        button.classList.add('has-update');
-      } else button.textContent = release ? '已是最新版本' : '暂无公开版本';
-    } catch {
-      button.textContent = '检查失败，重试';
+      const { invoke } = await import('@tauri-apps/api/core');
+      const version = await invoke<string | null>('check_windows_update');
+      if (!version) {
+        button.textContent = '已是最新版本';
+        return;
+      }
+      button.textContent = '正在下载 v' + version + '…';
+      await invoke('install_windows_update', { version });
+      button.textContent = '正在安装…';
+    } catch (error) {
+      button.textContent = '更新失败，点击重试';
+      button.title = String(error);
     } finally {
       button.disabled = false;
     }

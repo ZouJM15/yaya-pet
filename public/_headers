@@ -3,3 +3,6 @@
 
 /downloads/yaya-pet-windows-x64-setup.exe
   Cache-Control: no-cache
+
+/downloads/windows-x64.json
+  Cache-Control: no-store

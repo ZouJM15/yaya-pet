@@ -4718,10 +4718,12 @@ dependencies = [
 
 [[package]]
 name = "yaya-pet"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "rdev",
  "serde",
+ "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",

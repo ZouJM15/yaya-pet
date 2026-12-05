@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 mod desktop;
+#[cfg(windows)]
+mod updater;
 static INPUT_READY: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
@@ -85,20 +87,19 @@ fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn open_release_page(url: String) -> Result<(), String> {
-    if !url.starts_with("https://github.com/ZouJM15/yaya-pet/releases/") {
-        return Err("无效的更新链接".into());
-    }
+async fn check_windows_update() -> Result<Option<String>, String> {
     #[cfg(windows)]
-    {
-        std::process::Command::new("explorer.exe")
-            .arg(url)
-            .spawn()
-            .map_err(|error| error.to_string())?;
-        Ok(())
-    }
+    return updater::check_windows_update().await;
     #[cfg(not(windows))]
-    { let _ = url; Err("此平台暂不支持打开更新页面".into()) }
+    Err("当前系统暂不支持应用内更新".into())
+}
+
+#[tauri::command]
+async fn install_windows_update(app: AppHandle, version: String) -> Result<(), String> {
+    #[cfg(windows)]
+    return updater::install_windows_update(app, version).await;
+    #[cfg(not(windows))]
+    { let _ = (app, version); Err("当前系统暂不支持应用内更新".into()) }
 }
 
 #[tauri::command]
@@ -341,7 +342,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default()
             .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
             .build())
-        .invoke_handler(tauri::generate_handler![desktop_ready, foreground_fullscreen, autostart_enabled, set_autostart_enabled, open_release_page, set_window_bounds, move_window_fast, reset_window_center, quit_app])
+        .invoke_handler(tauri::generate_handler![desktop_ready, foreground_fullscreen, autostart_enabled, set_autostart_enabled, check_windows_update, install_windows_update, set_window_bounds, move_window_fast, reset_window_center, quit_app])
         .setup(|app| {
             desktop::setup(app)?;
             start_global_input_listener(app.handle().clone());

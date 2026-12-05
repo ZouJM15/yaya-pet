@@ -1,11 +1,11 @@
-name: Release Windows v1.0.0
+name: Release Windows
 
 on:
   push:
-    branches: [codex/release-v1.0.0]
+    branches: ['codex/release-v*']
 
 concurrency:
-  group: windows-v1.0.0
+  group: windows-release
   cancel-in-progress: false
 
 permissions:
@@ -28,11 +28,14 @@ jobs:
       - name: Build and verify Windows installer
         shell: pwsh
         run: |
+          if ($env:GITHUB_REF_NAME -notmatch '^codex/release-v([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Invalid release branch.' }
+          $version = $Matches[1]
+          if ((Get-Content package.json -Raw | ConvertFrom-Json).version -ne $version) { throw 'Package version and branch disagree.' }
           npm run tauri -- build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $installer = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*_1.0.0_x64-setup.exe')
-          if ($installer.Count -ne 1) { throw 'Expected exactly one Windows x64 v1.0.0 installer.' }
-          if ($installer[0].VersionInfo.ProductVersion -notmatch '^1\.0\.0(?:\.0)?$') { throw 'Installer version is incorrect.' }
+          $installer = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter "*_${version}_x64-setup.exe")
+          if ($installer.Count -ne 1) { throw 'Expected exactly one Windows x64 installer.' }
+          if ($installer[0].VersionInfo.ProductVersion -notin @($version, "$version.0")) { throw 'Installer version is incorrect.' }
           Add-Type -AssemblyName System.Drawing
           $exe = (Resolve-Path src-tauri/target/release/yaya-pet.exe).Path
           $appIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap()
@@ -50,7 +53,7 @@ jobs:
           Set-Content SHA256SUMS.txt "$hash  yaya-pet-windows-x64-setup.exe" -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
-          name: yaya-windows-x64-v1.0.0
+          name: yaya-windows-x64
           path: |
             yaya-pet-windows-x64-setup.exe
             SHA256SUMS.txt
@@ -67,7 +70,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          name: yaya-windows-x64-v1.0.0
+          name: yaya-windows-x64
           path: dist-release
       - name: Publish the same installer on the website and GitHub
         env:
@@ -75,17 +78,21 @@ jobs:
         run: |
           set -euo pipefail
           (cd dist-release && sha256sum --check SHA256SUMS.txt)
+          version="${GITHUB_REF_NAME#codex/release-v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(cut -d " " -f 1 dist-release/SHA256SUMS.txt)
           git fetch origin main
           git merge-base --is-ancestor origin/main HEAD
           cp dist-release/yaya-pet-windows-x64-setup.exe public/downloads/
+          jq -n --arg version "$version" --arg sha256 "$sha" '{version: $version, sha256: $sha256}' > public/downloads/windows-x64.json
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- public/downloads/yaya-pet-windows-x64-setup.exe
-          git commit -m 'Publish the Windows x64 v1.0.0 installer'
+          git add -- public/downloads/yaya-pet-windows-x64-setup.exe public/downloads/windows-x64.json
+          git commit -m "Publish the Windows x64 v$version installer"
           release_commit=$(git rev-parse HEAD)
           git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
-          awk '/^## v1\.0\.0/{enabled=1;next} /^## /&&enabled{exit} enabled' CHANGELOG.md > dist-release/notes.md
-          gh release create v1.0.0 dist-release/yaya-pet-windows-x64-setup.exe dist-release/SHA256SUMS.txt \
-            --draft --target "$release_commit" --title '鸦鸦桌宠 v1.0.0' --notes-file dist-release/notes.md
+          awk -v title="## v$version" '$0==title{enabled=1;next} /^## /&&enabled{exit} enabled' CHANGELOG.md > dist-release/notes.md
+          gh release create "v$version" dist-release/yaya-pet-windows-x64-setup.exe dist-release/SHA256SUMS.txt \
+            --draft --target "$release_commit" --title "鸦鸦桌宠 v$version" --notes-file dist-release/notes.md
           git push origin HEAD:refs/heads/main
-          gh release edit v1.0.0 --draft=false --latest
+          gh release edit "v$version" --draft=false --latest
