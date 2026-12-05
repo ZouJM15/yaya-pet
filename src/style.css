@@ -97,6 +97,22 @@ body.tauri-mode .web-shell { display: none !important; }
   height: 100%;
 }
 
+.stage-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  color: #aeb4ba;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+body.tauri-mode .stage-loading {
+  display: none;
+}
+
 .mephisto-3d-canvas {
   display: block;
   width: 100%;
@@ -1670,13 +1686,6 @@ body:not(.tauri-mode) .settings-popover.kuro-menu.is-web [data-pane='system'].hi
   display: none !important;
 }
 
-/* The page keeps only what a visitor can act on. The keyboard-layout desk is a
-   desktop-window concern, but peck mode is a real behaviour worth playing with,
-   so it stays. */
-body:not(.tauri-mode) .settings-popover.kuro-menu.is-web [data-collapse-card='kb'] {
-  display: none !important;
-}
-
 /* Rows that only the page can offer (a browser cannot watch password fields, so
    it ships a hands-on test instead). */
 .web-only {
@@ -2121,6 +2130,7 @@ body:not(.tauri-mode) .settings-popover.kuro-menu.is-web .kuro-card {
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='interact'] [data-web-card='play'],
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='style'] [data-web-card='look'],
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='style'] [data-web-card='dress'],
+body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='style'] [data-web-card='kb'],
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='audio'] [data-web-card='audio'],
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='peck'] [data-web-card='peck'],
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='privacy'] [data-web-card='privacy'] {

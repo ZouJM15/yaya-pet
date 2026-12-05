@@ -4,7 +4,7 @@ import { detectCurrentDownloadSupport } from './downloadSupport';
 import { MephistoAudio, type AudioChannel, type FixedAudioGroup } from './audio';
 import type { FixedSoundEffect } from './soundEffects';
 import { formatKeyBubbleLabel, normalizeKeyCode3D } from './scene3d/keyboardData';
-import { MephistoScene3D } from './scene3d/MephistoScene3D';
+import type { MephistoScene3D } from './scene3d/MephistoScene3D';
 import { CROW_WHITE_LACE, CROW_WHITE_PLUME } from './scene3d/crowPalette';
 import type {
   BehaviorState3D,
@@ -229,13 +229,34 @@ class MephistoApp {
 
   constructor() {
     this.restorePreferences();
+    if (this.isTauri) {
+      document.documentElement.classList.add('tauri-desktop');
+      document.body.classList.add('tauri-mode');
+    }
     this.mountUI();
+    if (!this.isTauri) void this.loadWebStats();
     this.audio = new MephistoAudio(() => {
       if (this.scene3D) this.scene3D.setSongDuration(this.audio.getSongDuration());
       this.syncAudioUI();
     });
     this.audio.setProfile(this.activePresetId || 'custom');
-    this.initEngines();
+    void this.startScene();
+  }
+
+  private async startScene(): Promise<void> {
+    let Scene3D: typeof import('./scene3d/MephistoScene3D').MephistoScene3D;
+    try {
+      ({ MephistoScene3D: Scene3D } = await import('./scene3d/MephistoScene3D'));
+      this.initEngines(Scene3D);
+    } catch (error) {
+      console.error('鸦鸦场景加载失败:', error);
+      const loading = document.getElementById('stage-loading');
+      if (loading) loading.textContent = '场景加载失败，请刷新页面重试';
+      return;
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      document.getElementById('stage-loading')?.remove();
+    }));
     this.bindControls();
     this.bindLocalEvents();
     this.bindWebShell();
@@ -244,8 +265,6 @@ class MephistoApp {
     this.syncUIState();
 
     if (this.isTauri) {
-      document.documentElement.classList.add('tauri-desktop');
-      document.body.classList.add('tauri-mode');
       void this.initTauriBridge();
     }
   }
@@ -257,7 +276,7 @@ class MephistoApp {
         <!-- Transparent Floating 3D Pet Stage (no chrome / border) -->
         <main class="pet-stage" id="stage-card">
           <div class="key-bubble-layer" id="key-bubble-layer"></div>
-          <div class="stage-3d-host" id="stage-3d"></div>
+          <div class="stage-3d-host" id="stage-3d"><div class="stage-loading" id="stage-loading" role="status">正在准备鸦鸦…</div></div>
           <div class="web-stage-actions" aria-label="舞台控制">
             <button id="btn-stage-demo" type="button" aria-pressed="false">演示</button>
             <button id="btn-stage-rotate" type="button" aria-pressed="false">旋转</button>
@@ -438,9 +457,7 @@ class MephistoApp {
                 </div>
               </section>
 
-              <!-- Browser only: the page itself has a light/dark background that the
-                   desktop app has no equivalent for. -->
-              <section class="kuro-card collapsible-section" data-collapse-card="kb">
+              <section class="kuro-card collapsible-section" data-collapse-card="kb" data-web-card="kb">
                 <button class="kuro-card-head kuro-collapse-head" data-collapse-toggle="kb" type="button" aria-expanded="true">
                   <span class="kuro-card-title-group">
                     <span class="kuro-card-title">键盘设置</span>
@@ -708,10 +725,10 @@ class MephistoApp {
     this.apmValEl = document.getElementById('apm-val')!;
   }
 
-  private initEngines(): void {
+  private initEngines(Scene3D: typeof import('./scene3d/MephistoScene3D').MephistoScene3D): void {
     const stage3DHost = document.getElementById('stage-3d')!;
 
-    this.scene3D = new MephistoScene3D(stage3DHost, {
+    this.scene3D = new Scene3D(stage3DHost, {
       onKeyBubble: (label, x, y) => this.spawnKeyBubble(label, x, y),
       onBehavior: (state, preview) => {
         const wasSinging = this.prevBehaviorState === 'sing';
@@ -2460,7 +2477,6 @@ class MephistoApp {
 
     this.setWebTheme(true);
     this.markWebPopover();
-    void this.loadWebStats();
     this.popoverEl.querySelectorAll<HTMLButtonElement>('[data-web-tab]').forEach((button) => {
       button.addEventListener('click', () => this.setWebSettingsTab(button.dataset.webTab ?? 'interact'));
     });
