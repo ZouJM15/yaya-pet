@@ -48,7 +48,6 @@ jobs:
           git fetch origin main
           git merge-base --is-ancestor origin/main HEAD
           cp "release-files/$windows" public/downloads/yaya-pet-windows-x64-setup.exe
-          cp "release-files/$macos" public/downloads/yaya-pet-macos-universal.dmg
           sed -i -E "s/(filename=\")yaya-pet-v[0-9.]+-windows-x64-setup\.exe/\1$windows/" public/_headers
           grep -Fq "filename=\"$windows\"" public/_headers
           sha=$(sha256sum "release-files/$windows" | cut -d ' ' -f 1)
@@ -56,8 +55,9 @@ jobs:
           assets=("release-files/$windows" "release-files/$macos" release-files/SHA256SUMS.txt release-files/SHA256SUMS-macos.txt)
           if [[ -f release-files/macos.json ]]; then
             archive="yaya-pet-v$version-macos-universal.app.tar.gz"
+            cp release-files/macos.json public/downloads/
             for file in macos.json "$archive" "$archive.sig"; do
-              cp "release-files/$file" public/downloads/
+              test -s "release-files/$file"
               assets+=("release-files/$file")
             done
           fi

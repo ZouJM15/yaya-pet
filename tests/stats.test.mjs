@@ -27,7 +27,7 @@ test('view counter rejects a cross-site POST and reports missing database', asyn
   assert.equal((await onRequestGet({ env: {} })).status, 503);
 });
 
-test('Windows and Mac installer links count once when the file is served', async () => {
+test('Windows and Mac installer links count once when the file is served', async (t) => {
   let downloads = 0;
   const request = new Request('https://yaya-pet.pages.dev/api/download', {
     headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
@@ -45,27 +45,36 @@ test('Windows and Mac installer links count once when the file is served', async
   assert.equal(downloads, 0);
   assert.equal(macResponse.status, 302);
   assert.equal(macResponse.headers.get('Location'), 'https://yaya-pet.pages.dev/downloads/yaya-pet-macos-universal.dmg');
+  const upstream = t.mock.method(globalThis, 'fetch', async () => new Response('mac', {
+    headers: { 'Content-Type': 'application/octet-stream' },
+  }));
   for (const redirect of [response, macResponse]) {
     const fileResponse = new Response('installer', {
       headers: { 'Content-Type': 'application/octet-stream' },
     });
     const request = new Request(redirect.headers.get('Location'));
-    assert.equal(await onDownloadFile({ request, env, next: () => fileResponse }), fileResponse);
+    const download = await onDownloadFile({ request, env, next: () => fileResponse });
+    assert.equal(download.status, 200);
   }
+  assert.match(upstream.mock.calls[0].arguments[0], /releases\/download\/v1\.1\.0\/yaya-pet-v1\.1\.0-macos-universal\.dmg$/);
   assert.equal(downloads, 2);
 });
 
-test('both updaters count full package downloads but checks and partial responses do not', async () => {
+test('both updaters count full package downloads but checks and partial responses do not', async (t) => {
   let downloads = 0;
   const env = { DB: { prepare: () => ({ bind: () => ({ run: async () => { downloads++; } }) }) } };
   const windows = '/downloads/yaya-pet-windows-x64-setup.exe?v=1.1.0';
   const mac = '/downloads/yaya-pet-v1.1.1-macos-universal.app.tar.gz';
-  const fetchFile = (path, { type = 'application/octet-stream', status = 200, ...init } = {}) =>
-    onDownloadFile({
+  let upstreamResponse;
+  const upstream = t.mock.method(globalThis, 'fetch', async () => upstreamResponse);
+  const fetchFile = (path, { type = 'application/octet-stream', status = 200, ...init } = {}) => {
+    upstreamResponse = new Response(null, { status, headers: { 'Content-Type': type } });
+    return onDownloadFile({
       request: new Request(`https://yaya.jamiezou.cn${path}`, init),
       env,
-      next: () => new Response(null, { status, headers: { 'Content-Type': type } }),
+      next: () => upstreamResponse,
     });
+  };
   await fetchFile(windows);
   await fetchFile(mac, { type: 'application/gzip' });
   await fetchFile('/downloads/windows-x64.json', { type: 'application/json' });
@@ -74,6 +83,7 @@ test('both updaters count full package downloads but checks and partial response
   await fetchFile(mac, { status: 206, headers: { Range: 'bytes=100-' } });
   await fetchFile(mac, { type: 'text/html; charset=utf-8' });
   await fetchFile(mac, { status: 404 });
+  assert.match(upstream.mock.calls[0].arguments[0], /releases\/download\/v1\.1\.1\/yaya-pet-v1\.1\.1-macos-universal\.app\.tar\.gz$/);
   assert.equal(downloads, 2);
 });
 
