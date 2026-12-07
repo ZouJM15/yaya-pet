@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { onRequestGet, onRequestPost } from '../functions/api/stats.js';
 import { onRequestGet as onDownload } from '../functions/api/download.js';
+import { onRequest as onDownloadFile } from '../functions/downloads/_middleware.js';
 
 test('view counter increments once per accepted request', async () => {
   let views = 0;
@@ -26,17 +27,54 @@ test('view counter rejects a cross-site POST and reports missing database', asyn
   assert.equal((await onRequestGet({ env: {} })).status, 503);
 });
 
-test('installer link increments downloads and still redirects when statistics are unavailable', async () => {
+test('Windows and Mac installer links count once when the file is served', async () => {
   let downloads = 0;
   const request = new Request('https://yaya-pet.pages.dev/api/download', {
     headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
   });
   const env = { DB: { prepare: () => ({ bind: () => ({ run: async () => { downloads++; } }) }) } };
   const response = await onDownload({ request, env });
-  assert.equal(downloads, 1);
+  assert.equal(downloads, 0);
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('Location'), 'https://yaya-pet.pages.dev/downloads/yaya-pet-windows-x64-setup.exe');
   assert.equal((await onDownload({ request, env: {} })).status, 302);
+  const macRequest = new Request(request.url, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' },
+  });
+  const macResponse = await onDownload({ request: macRequest, env });
+  assert.equal(downloads, 0);
+  assert.equal(macResponse.status, 302);
+  assert.equal(macResponse.headers.get('Location'), 'https://yaya-pet.pages.dev/downloads/yaya-pet-macos-universal.dmg');
+  for (const redirect of [response, macResponse]) {
+    const fileResponse = new Response('installer', {
+      headers: { 'Content-Type': 'application/octet-stream' },
+    });
+    const request = new Request(redirect.headers.get('Location'));
+    assert.equal(await onDownloadFile({ request, env, next: () => fileResponse }), fileResponse);
+  }
+  assert.equal(downloads, 2);
+});
+
+test('both updaters count full package downloads but checks and partial responses do not', async () => {
+  let downloads = 0;
+  const env = { DB: { prepare: () => ({ bind: () => ({ run: async () => { downloads++; } }) }) } };
+  const windows = '/downloads/yaya-pet-windows-x64-setup.exe?v=1.1.0';
+  const mac = '/downloads/yaya-pet-v1.1.1-macos-universal.app.tar.gz';
+  const fetchFile = (path, { type = 'application/octet-stream', status = 200, ...init } = {}) =>
+    onDownloadFile({
+      request: new Request(`https://yaya.jamiezou.cn${path}`, init),
+      env,
+      next: () => new Response(null, { status, headers: { 'Content-Type': type } }),
+    });
+  await fetchFile(windows);
+  await fetchFile(mac, { type: 'application/gzip' });
+  await fetchFile('/downloads/windows-x64.json', { type: 'application/json' });
+  await fetchFile('/downloads/macos.json', { type: 'application/json' });
+  await fetchFile(windows, { method: 'HEAD' });
+  await fetchFile(mac, { status: 206, headers: { Range: 'bytes=100-' } });
+  await fetchFile(mac, { type: 'text/html; charset=utf-8' });
+  await fetchFile(mac, { status: 404 });
+  assert.equal(downloads, 2);
 });
 
 test('installer link blocks unsupported systems without counting a download', async () => {
@@ -44,7 +82,7 @@ test('installer link blocks unsupported systems without counting a download', as
   const env = { DB: { prepare: () => ({ bind: () => ({ run: async () => { downloads++; } }) }) } };
   for (const userAgent of [
     'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    'Mozilla/5.0 (X11; Linux x86_64)',
     'Mozilla/5.0 (Windows NT 10.0; ARM64)',
     'Mozilla/5.0 (Windows NT 10.0)',
   ]) {

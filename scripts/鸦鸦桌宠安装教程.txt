@@ -30,4 +30,4 @@
    如果覆盖安装后开关看似已打开却没有反应，从上述两个权限列表
    移除旧条目，再添加「应用程序」里的当前版本，重新打开鸦鸦。
 
-官方发布：https://github.com/ZouJM15/yaya-pet/releases
+鸦鸦网站：https://yaya.jamiezou.cn/

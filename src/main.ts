@@ -2440,7 +2440,7 @@ class MephistoApp {
     const support = await supportPromise;
     if (support.supported && support.installer === 'macos-universal') {
       this.querySelector('.web-download-title')!.textContent = '下载 Mac 版';
-      downloadLink.href = '/downloads/yaya-pet-macos-universal.dmg';
+      downloadLink.href = devMode ? '/downloads/yaya-pet-macos-universal.dmg' : '/api/download';
       downloadLink.textContent = `下载 Mac 通用版 v${APP_VERSION}`;
     }
     const viewEl = this.getElementById('web-views');
