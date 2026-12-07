@@ -69,8 +69,8 @@ function clipDuration(url: string): Promise<number> {
 
 export class MephistoAudio {
   private clips = new Map<string, Clip>();
-  private players = new Map<string, HTMLAudioElement>();
-  private micWiredPlayers = new WeakSet<HTMLAudioElement>();
+  private activeSources = new Map<string, AudioBufferSourceNode>();
+  private decodedBuffers = new Map<string, { ctx: AudioContext; buffer: AudioBuffer }>();
   private lastPlayedEffect = new Map<FixedSoundEffect, number>();
   private profileId = 'chick';
   private enabled: Record<AudioChannel, boolean> = { song: true, caw: true };
@@ -121,9 +121,6 @@ export class MephistoAudio {
   public setMasterVolume(volume: number): void {
     this.masterVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
     this.synth.setMasterVolume(this.masterVolume);
-    for (const player of this.players.values()) {
-      player.volume = this.micWiredPlayers.has(player) ? 1 : this.masterVolume;
-    }
     try { localStorage.setItem('mephisto.audio.volume.v1', String(this.masterVolume)); } catch { /* Session only. */ }
     this.onChange();
   }
@@ -219,27 +216,13 @@ export class MephistoAudio {
     this.onChange();
   }
 
-  public getAudioStatusSummary(): 'all' | 'partial' | 'none' {
-    if (!this.masterEnabled || this.masterVolume === 0) return 'none';
-    const flags = [
-      this.enabled.song,
-      this.enabled.caw,
-      this.fixedEnabled.keyboard,
-      this.fixedEnabled.mouse,
-      this.fixedEnabled.pet,
-      this.fixedEnabled.state,
-    ];
-    if (flags.every(Boolean)) return 'all';
-    if (flags.every(v => !v)) return 'none';
-    return 'partial';
-  }
-
   public play(channel: AudioChannel, isMephisto = false): void {
     if (!this.masterEnabled || !this.enabled[channel]) return;
     const key = this.storageKey(channel);
     const clip = this.clips.get(key);
     const builtinUrl = this.profileId === 'mephisto-dark' ? DARK_CROW_BUILTINS[channel] : null;
-    if (!clip && !builtinUrl) {
+    const url = clip?.url ?? builtinUrl;
+    if (!url) {
       if (channel === 'caw') {
         this.synth.play(isMephisto ? 'crowCaw' : 'chickCaw');
       } else if (channel === 'song') {
@@ -247,72 +230,61 @@ export class MephistoAudio {
       }
       return;
     }
-    let player = this.players.get(key);
-    if (!player) {
-      player = new Audio(clip?.url ?? builtinUrl!);
-      this.players.set(key, player);
-    }
-    if (channel === 'song') this.attachMicEffect(player);
-    player.volume = this.micWiredPlayers.has(player) ? 1 : this.masterVolume;
-    try { player.currentTime = 0; } catch { /* Metadata may still be loading. */ }
-    void player.play().catch(() => { /* Browser autoplay rules may block an idle song. */ });
+    void this.playBufferUrl(key, url, channel === 'song');
   }
 
-  private attachMicEffect(player: HTMLAudioElement): void {
-    if (this.micWiredPlayers.has(player)) return;
+  private async playBufferUrl(key: string, url: string, withMicEq: boolean): Promise<void> {
     const ctx = this.synth.getContext();
     const output = this.synth.getOutputNode();
     if (!ctx || !output) return;
     try {
-      const source = ctx.createMediaElementSource(player);
+      let cached = this.decodedBuffers.get(key);
+      if (!cached || cached.ctx !== ctx) {
+        const resp = await fetch(url);
+        if (!resp.ok) return;
+        const ab = await resp.arrayBuffer();
+        const buffer = await ctx.decodeAudioData(ab);
+        cached = { ctx, buffer };
+        this.decodedBuffers.set(key, cached);
+      }
+      this.stop(key);
+      const source = ctx.createBufferSource();
+      source.buffer = cached.buffer;
+      if (withMicEq) {
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.value = 200;
+        highpass.Q.value = 0.7;
 
-      // Clean stage microphone EQ: trim sub-bass rumble, gentle presence, tame high-freq hiss
-      const highpass = ctx.createBiquadFilter();
-      highpass.type = 'highpass';
-      highpass.frequency.value = 200;
-      highpass.Q.value = 0.7;
+        const presence = ctx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.value = 2000;
+        presence.Q.value = 0.9;
+        presence.gain.value = 2.0;
 
-      const presence = ctx.createBiquadFilter();
-      presence.type = 'peaking';
-      presence.frequency.value = 2000;
-      presence.Q.value = 0.9;
-      presence.gain.value = 2.0;
+        const lowpass = ctx.createBiquadFilter();
+        lowpass.type = 'lowpass';
+        lowpass.frequency.value = 5200;
+        lowpass.Q.value = 0.7;
 
-      const lowpass = ctx.createBiquadFilter();
-      lowpass.type = 'lowpass';
-      lowpass.frequency.value = 5200;
-      lowpass.Q.value = 0.7;
-
-      // Very light stage-mic ambience without amplifying background noise
-      const dry = ctx.createGain();
-      dry.gain.value = 0.95;
-
-      const delay = ctx.createDelay(0.2);
-      delay.delayTime.value = 0.052;
-      const feedback = ctx.createGain();
-      feedback.gain.value = 0.1;
-      const echoTone = ctx.createBiquadFilter();
-      echoTone.type = 'lowpass';
-      echoTone.frequency.value = 2200;
-      const wet = ctx.createGain();
-      wet.gain.value = 0.12;
-
-      source.connect(highpass);
-      highpass.connect(presence);
-      presence.connect(lowpass);
-
-      lowpass.connect(dry);
-      dry.connect(output);
-
-      lowpass.connect(delay);
-      delay.connect(echoTone);
-      echoTone.connect(wet);
-      wet.connect(output);
-      echoTone.connect(feedback);
-      feedback.connect(delay);
-      this.micWiredPlayers.add(player);
+        source.connect(highpass);
+        highpass.connect(presence);
+        presence.connect(lowpass);
+        lowpass.connect(output);
+      } else {
+        source.connect(output);
+      }
+      this.activeSources.set(key, source);
+      source.onended = () => {
+        if (this.activeSources.get(key) === source) {
+          this.activeSources.delete(key);
+        }
+        try { source.disconnect(); } catch { /* Ignore */ }
+      };
+      this.synth.touchActivity();
+      source.start(0);
     } catch {
-      /* Fallback to direct HTMLAudioElement playback if MediaElementSource is unsupported. */
+      /* Ignore decode or autoplay restrictions. */
     }
   }
 
@@ -332,11 +304,13 @@ export class MephistoAudio {
   }
 
   private stop(key: string): void {
-    const player = this.players.get(key);
-    if (!player) return;
-    player.pause();
-    try { player.currentTime = 0; } catch { /* Metadata may still be loading. */ }
-    this.players.delete(key);
+    const source = this.activeSources.get(key);
+    if (source) {
+      this.activeSources.delete(key);
+      try { source.stop(); } catch { /* Already stopped */ }
+      try { source.disconnect(); } catch { /* Already disconnected */ }
+    }
+    this.decodedBuffers.delete(key);
   }
 
   private replaceClip(key: string, clip: Clip): void {

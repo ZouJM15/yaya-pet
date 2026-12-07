@@ -17,12 +17,11 @@ import type {
 import { formatKeyBubbleLabel, normalizeKeyCode3D } from './keyboardData';
 import { KeyboardMouse3D } from './KeyboardMouse3D';
 import { MephistoCharacter3D, MEPHISTO_REST_Z } from './MephistoCharacter3D';
+import { CROW_WHITE_SHADE } from './crowPalette';
 import type { WingPoseMode } from './WingMesh3D';
 import { BehaviorController } from './BehaviorController';
 
-export interface SceneCallbacks {
-  onKeyBubble?: (label: string, screenX: number, screenY: number) => void;
-  onSpeak?: (text: string, durationMs?: number) => void;
+export interface SceneCallbacks {  onKeyBubble?: (label: string, screenX: number, screenY: number) => void;
   onStats?: (totalKeys: number, apm: number) => void;
   onBehavior?: (state: BehaviorState3D, preview: boolean) => void;
   onCaw?: () => void;
@@ -64,25 +63,6 @@ interface MoodSpriteParticle {
   life: number;
   maxLife: number;
 }
-
-const CAW_QUOTES = [
-  '嘎！（监工中）',
-  '就这？敲快点。',
-  '秦彻让你注意休息。',
-  '别偷懒，我在盯着你。',
-  '优雅，太优雅了。',
-  '红宝石归我，Bug 归你。',
-  '嗯？在干嘛呢。',
-];
-
-const PET_QUOTES = [
-  '舒服~ 别停。',
-  '哼，看在你手劲还行的份上……',
-  '再摸头羽毛要乱了！嘎！',
-  '勉强给你摸两下。',
-];
-
-const CAW_FEEDBACK_DURATION_MS = 2500;
 
 // Slightly lower, hero-forward studio camera angle matching the 4 reference screenshots so Mephisto looks big & chubby!
 const DEFAULT_CAM_DIR = new THREE.Vector3(0.0, 0.42, 0.908).normalize();
@@ -164,9 +144,25 @@ export class MephistoScene3D {
   private canvasTheme: CanvasTheme = 'light';
   private transparentMode = false;
   private privacyMode = false;
+
+  /**
+   * How far the "cover the eyes" pose is engaged, 0..1.
+   *
+   * Mirrors KuroCat exactly: the value approaches its target with `approach(14, dt)` in *both*
+   * directions, and the pose is then a smoothstep-warped `mix(rest, cover, …)`. That is what makes
+   * the wings sweep up and back down along one continuous path in roughly a fifth of a second —
+   * fast enough to feel like a reflex, curved enough that nothing snaps.
+   */
+  private privacyClose = 0;
   private showKeyBubbles = true;
   private peckMode: PeckMode = 'nearby';
   private customPeckKeys: string[] = ['Space', 'Enter', 'Backspace'];
+  // Beak pecks are meant to be an occasional flourish, not the default way to press a key. Left
+  // unchecked the bird dips its head on >50% of keystrokes, which at typing speed reads as
+  // "overworked" rather than cute. These three keep it feeling like a treat.
+  private lastBeakPeckAt = -Infinity;
+  private beakPeckStreak = 0;
+  private beakPeckRestUntil = -Infinity;
   private autoDemo = false;
   private lightweightMode = false;
   // Full (non-docked) fake-shadow opacity for the current theme; the live opacity
@@ -206,20 +202,21 @@ export class MephistoScene3D {
   private lastPetPointerX = 0;
   private lastPetPointerY = 0;
   private petParticleCooldown = 0;
-  private petQuoteCooldown = 0;
   private isPointerDown = false;
   private pointerDownX = 0;
   private pointerDownY = 0;
   private pointerDragged = false;
   private singleClickTimer: number | null = null;
+  private lastPointerType = 'mouse';
+  private lastTouchTap: { at: number; x: number; y: number } | null = null;
   private readonly behavior = new BehaviorController();
   private longPressTimer: number | null = null;
   private heldPointer: number | null = null;
   private suppressClickUntil = 0;
   private edgeDock: EdgeDockSide = 'none';
+  private lastEdgeSide: Exclude<EdgeDockSide, 'none'> = 'left';
   private edgePreview: EdgeDockSide = 'none';
   private edgePreviewBlend = 0;
-  private edgePullProgress = 0;
   private edgeKeyboardOffsetX = 0;
   private readonly tmpBox = new THREE.Box3();
   private readonly tmpCorner = new THREE.Vector3();
@@ -230,7 +227,6 @@ export class MephistoScene3D {
   private windowDragMode: 'none' | 'peripheral' = 'none';
   private peripheralPressedKey: string | null = null;
   private isEdgePulling = false;
-  private edgePullTimer: number | null = null;
   private edgePullPointer: number | null = null;
   private edgePullStartX = 0;
   private edgePullStartY = 0;
@@ -273,6 +269,8 @@ export class MephistoScene3D {
   private paused = false;
 
   private readonly tmpVec = new THREE.Vector3();
+  /** Scratch for the privacy put-down arc (kept apart from tmpVec, which is live at that point). */
+  private readonly tmpWingCtrl = new THREE.Vector3();
   private readonly resizeObserver: ResizeObserver;
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks = {}) {
@@ -420,9 +418,12 @@ export class MephistoScene3D {
     }, { signal });
 
     dom.addEventListener('pointerdown', e => {
+      this.lastPointerType = e.pointerType;
       if (e.button !== 0 || e.altKey || this.paused) return;
 
-      // Edge-docked: tap = starry eyes, double-click = return, long-press/drag = real physical pull-out!
+      // Edge-docked: tap = starry eyes, double-click = return, drag = pull out.
+      // KuroCat arms the pull on the first few pixels of travel, not on a hold timer, so a click
+      // still stays a click and a drag starts instantly — no dead 200ms window.
       if (this.edgeDock !== 'none') {
         if (!this.hitsCharacter(e.clientX, e.clientY)) return;
         this.controls.enabled = false;
@@ -437,9 +438,6 @@ export class MephistoScene3D {
         this.edgePullPopped = false;
         this.isEdgePulling = false;
         dom.setPointerCapture(e.pointerId);
-        this.edgePullTimer = window.setTimeout(() => {
-          this.beginEdgePull(e.clientX, e.clientY);
-        }, 200);
         return;
       }
 
@@ -454,6 +452,7 @@ export class MephistoScene3D {
           this.pointerDownX = e.clientX;
           this.pointerDownY = e.clientY;
           this.windowDragPointer = e.pointerId;
+          dom.setPointerCapture(e.pointerId);
           this.windowDragStartX = e.clientX;
           this.windowDragStartY = e.clientY;
           this.windowDragMode = 'peripheral';
@@ -494,18 +493,19 @@ export class MephistoScene3D {
         if (this.isEdgePulling) {
           this.pointerDragged = true;
           if (!this.edgePullPopped) {
-            const raw = Math.max(0, inwardPx) / 118;
-            const progress = raw < 1 ? Math.pow(raw, 0.84) : 1.0;
-            this.edgePullProgress = progress;
-            this.character.setEdgePull(progress);
-            if (raw >= 1.0) {
-              this.edgePullPopped = true;
-              this.behavior.setEdgeDocked(false);
-              this.behavior.grab();
-              this.syncBehavior();
-              this.spawnFeathers(6);
-              this.callbacks.onEdgePullPop?.(e.clientX, e.clientY);
-            }
+            // Anything past the click threshold pops the bird off the edge, exactly like KuroCat
+            // (its drag arms at 6px). No "rip it 118px inward" gesture — that was what made the
+            // pull-out feel stuck to the screen.
+            this.edgePullPopped = true;
+            this.character.setEdgePull(0);
+            // Unwind the perch pose on the character only; the scene stays docked until release so
+            // the window can hand off to the follow-cursor drag without a camera/UI flash.
+            this.character.setEdgeDock('none');
+            this.behavior.setEdgeDocked(false);
+            this.behavior.grab();
+            this.syncBehavior();
+            this.spawnFeathers(6);
+            this.callbacks.onEdgePullPop?.(e.clientX, e.clientY);
           } else if (!this.externalCharDrag) {
             const rect = dom.getBoundingClientRect();
             const velX = (e.clientX - this.edgePullLastX) * 0.015;
@@ -558,10 +558,6 @@ export class MephistoScene3D {
       if (this.longPressTimer !== null) window.clearTimeout(this.longPressTimer);
       this.longPressTimer = null;
 
-      if (this.edgePullTimer !== null) {
-        window.clearTimeout(this.edgePullTimer);
-        this.edgePullTimer = null;
-      }
       if (this.edgePullPointer !== null) {
         const pid = this.edgePullPointer;
         this.edgePullPointer = null;
@@ -580,7 +576,6 @@ export class MephistoScene3D {
             const dy = ev ? ev.clientY - this.edgePullStartY : 0;
             this.callbacks.onEdgePullComplete?.(dx, dy);
           } else {
-            this.edgePullProgress = 0;
             this.character.setEdgePull(0);
             this.callbacks.onEdgePullCancel?.();
           }
@@ -673,11 +668,6 @@ export class MephistoScene3D {
             this.spawnMoodSprite();
             this.petParticleCooldown = 0.24;
           }
-          if (this.petQuoteCooldown <= 0 && this.character.isBeingPetted()) {
-            const q = PET_QUOTES[Math.floor(Math.random() * PET_QUOTES.length)];
-            this.callbacks.onSpeak?.(q, 2200);
-            this.petQuoteCooldown = 4.5;
-          }
         }
       } else {
         dom.style.cursor = '';
@@ -688,6 +678,9 @@ export class MephistoScene3D {
     });
 
     dom.addEventListener('click', (e) => {
+      // Mobile Safari does not consistently synthesize dblclick. Touch taps are
+      // handled from pointerup below so their follow-up click is ignored here.
+      if (this.lastPointerType === 'touch') return;
       if (e.detail > 1) {
         if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
         this.singleClickTimer = null;
@@ -709,6 +702,7 @@ export class MephistoScene3D {
     });
 
     dom.addEventListener('dblclick', (e) => {
+      if (this.lastPointerType === 'touch') return;
       if (this.paused || this.privacyMode || this.behavior.state === 'waking' || this.behavior.state === 'sing' || performance.now() < this.suppressClickUntil) return;
       if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
       this.singleClickTimer = null;
@@ -727,6 +721,42 @@ export class MephistoScene3D {
         this.resetCamera();
       }
     });
+
+    dom.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'touch') return;
+      this.lastPointerType = 'touch';
+      if (this.paused || this.privacyMode || this.pointerDragged || this.behavior.held ||
+          this.behavior.state === 'waking' || this.behavior.state === 'sing' ||
+          performance.now() < this.suppressClickUntil) {
+        this.lastTouchTap = null;
+        return;
+      }
+      if (this.pickFrontTarget(e.clientX, e.clientY) !== 'character') {
+        this.lastTouchTap = null;
+        return;
+      }
+      const now = performance.now();
+      const previous = this.lastTouchTap;
+      if (previous && now - previous.at < 380 &&
+          Math.hypot(e.clientX - previous.x, e.clientY - previous.y) < 44) {
+        this.lastTouchTap = null;
+        if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
+        this.singleClickTimer = null;
+        if (this.edgeDock !== 'none') this.callbacks.onEdgeDoubleClickReturn?.();
+        else this.triggerCaw();
+        return;
+      }
+      this.lastTouchTap = { at: now, x: e.clientX, y: e.clientY };
+      if (this.singleClickTimer !== null) window.clearTimeout(this.singleClickTimer);
+      this.singleClickTimer = window.setTimeout(() => {
+        this.singleClickTimer = null;
+        if (!this.paused && !this.privacyMode && this.behavior.state !== 'waking' && this.behavior.state !== 'sing') {
+          this.behavior.work();
+          this.syncBehavior();
+          this.character.triggerStarryEyes(2.8);
+        }
+      }, 380);
+    }, { signal });
   }
 
   private hitsCharacter(clientX: number, clientY: number): boolean {
@@ -846,7 +876,21 @@ export class MephistoScene3D {
   public setEdgeDockPreview(side: EdgeDockSide): void {
     if (this.edgeDock !== 'none' || this.edgePreview === side) return;
     this.edgePreview = side;
-    this.character.setEdgeDock(side);
+    // Preview stops at 90% of the peek, exactly like KuroCat's `peekGoal = 0.90`. Releasing the bird
+    // then travels the last 10%, so the dock lands with a settle instead of snapping from a full pose.
+    this.character.setEdgeDock(side, 0.90);
+    this.activeUntilMs = performance.now() + 900;
+    this.wakeRenderLoop();
+  }
+
+  /** The browser drag has popped the bird off the page edge: drop the dock pose
+   *  but keep the grab that the pointer started, so the pull-out stays smooth. */
+  public releaseEdgeDockForDrag(): void {
+    this.edgeDock = 'none';
+    this.edgePreview = 'none';
+    this.edgePreviewBlend = 0;
+    this.character.setEdgeDock('none');
+    this.behavior.setEdgeDocked(false);
     this.activeUntilMs = performance.now() + 900;
     this.wakeRenderLoop();
   }
@@ -854,15 +898,15 @@ export class MephistoScene3D {
   public setEdgeDock(dock: EdgeDockSide): void {
     if (this.edgeDock === dock) return;
     this.edgeDock = dock;
+    if (dock !== 'none') this.lastEdgeSide = dock;
     this.edgePreview = 'none';
     this.edgePreviewBlend = 0;
     const docked = dock !== 'none';
-    this.edgePullProgress = docked ? 0 : 1;
     this.behavior.setEdgeDocked(docked);
     this.character.setEdgeDock(dock);
     if (docked) this.character.setGrabOffset(0, 0, 0, false);
-    this.peripherals.root.visible = !docked;
-    this.contactShadowGroup.visible = !docked;
+    // Desk & shadow visibility follow the peek spring in the render loop, not this flag — that is
+    // what makes them slide in/out with the perch instead of popping on the dock frame.
     this.releaseInput();
     if (this.behavior.held) {
       this.behavior.release();
@@ -880,6 +924,12 @@ export class MephistoScene3D {
     return this.edgeDock;
   }
 
+  /** The browser stage keeps the bird inside a fixed frame, so it asks for a
+   *  gentler perch roll than the desktop app needs. */
+  public setEdgeLeanScale(scale: number): void {
+    this.character.setEdgeLeanScale(scale);
+  }
+
   private beginCharacterGrab(clientX: number, clientY: number): void {
     if (!this.behavior.grab()) return;
     this.cancelSingleClick();
@@ -890,10 +940,6 @@ export class MephistoScene3D {
     this.syncBehavior();
     if (this.callbacks.onCharacterDragStart) {
       this.externalCharDrag = true;
-      if (this.heldPointer !== null && this.renderer.domElement.hasPointerCapture(this.heldPointer)) {
-        this.renderer.domElement.releasePointerCapture(this.heldPointer);
-      }
-      this.heldPointer = null;
       this.controls.enabled = true;
       this.isPointerDown = false;
       this.callbacks.onCharacterDragStart(clientX, clientY);
@@ -980,10 +1026,6 @@ export class MephistoScene3D {
   }
 
   private beginEdgePull(clientX: number, clientY: number): void {
-    if (this.edgePullTimer !== null) {
-      window.clearTimeout(this.edgePullTimer);
-      this.edgePullTimer = null;
-    }
     if (this.isEdgePulling || this.edgeDock === 'none') return;
     this.isEdgePulling = true;
     this.pointerDragged = true;
@@ -1009,10 +1051,11 @@ export class MephistoScene3D {
 
   private triggerWindowDrag(clientX: number, clientY: number): void {
     this.clearWindowDragState();
-    if (this.edgePullTimer !== null) window.clearTimeout(this.edgePullTimer);
-    this.edgePullTimer = null;
     this.cancelSingleClick();
-    this.isPointerDown = false;
+    // Keep the keyboard press hittable until pointerup. Starting the native drag
+    // awaits monitor/window queries; clearing this now lets transparent hit testing
+    // pass the pointer through the window before dragMode becomes active.
+    this.isPointerDown = true;
     this.pointerDragged = true;
     this.suppressClickUntil = performance.now() + 500;
     this.controls.enabled = true;
@@ -1075,7 +1118,7 @@ export class MephistoScene3D {
     this.leftWingState.holdTimer = this.rightWingState.holdTimer = 0;
   }
 
-  public triggerCaw(customText?: string, durationMs = CAW_FEEDBACK_DURATION_MS): void {
+  public triggerCaw(): void {
     if (this.edgeDock !== 'none' || this.privacyMode || this.behavior.held || this.behavior.state === 'sing') return;
     this.behavior.caw();
     this.syncBehavior();
@@ -1083,8 +1126,6 @@ export class MephistoScene3D {
     this.activeUntilMs = performance.now() + 900;
     this.wakeRenderLoop();
     this.spawnFeathers(6);
-    const quote = customText ?? CAW_QUOTES[Math.floor(Math.random() * CAW_QUOTES.length)];
-    this.callbacks.onSpeak?.(quote, durationMs);
     this.callbacks.onCaw?.();
   }
 
@@ -1100,14 +1141,24 @@ export class MephistoScene3D {
     this.character.triggerBounce(1.8);
     this.spawnMoodSprite();
     this.spawnMoodSprite();
-    const q = PET_QUOTES[Math.floor(Math.random() * PET_QUOTES.length)];
-    this.callbacks.onSpeak?.(q, 2200);
+  }
+
+  /** Horizontal framing bias: the desktop window sits the bird left of centre to
+   *  leave room for the popover, while the browser stage is a free-standing box
+   *  that wants everything dead centre. */
+  private centerBias = 0.52;
+
+  public setCameraCenterBias(bias: number): void {
+    this.centerBias = bias;
+    this.computeIdealCamera();
+    this.activeUntilMs = performance.now() + 600;
+    this.wakeRenderLoop();
   }
 
   private computeNormalCameraMetrics(): { dist: number; zDistToBird: number; centerX: number } {
     const span = this.peripherals.getDeskSpan();
     const refAspect = 360 / 350;
-    const aspect = this.edgeDock === 'none' ? Math.max(0.55, this.camera.aspect) : refAspect;
+    const aspect = this.edgeDock === 'none' ? Math.max(0.1, this.camera.aspect) : refAspect;
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const tanHalfV = Math.tan(vFovRad * 0.5);
     const tanHalfH = tanHalfV * aspect;
@@ -1115,48 +1166,62 @@ export class MephistoScene3D {
     // KuroCat keeps the animal at one world scale and widens the camera per
     // layout. Convert its 22-degree camera distances to this 34-degree lens.
     const layout = this.peripherals.getLayout();
-    const baseDist = layout === '108' ? 9.7 : layout === '98' ? 8.95 : 8.1;
-    const refHalfW = layout === '108' ? 1.98 : layout === '98' ? 1.79 : 1.56;
+    const baseDist = layout === '108' ? 9.7 : layout === '98' || layout === '87' ? 8.95 : 8.1;
+    const refHalfW = layout === '108' ? 1.98 : layout === '98' || layout === '87' ? 1.79 : 1.56;
     const referenceFovScale = Math.tan(THREE.MathUtils.degToRad(11)) / tanHalfV;
-    const desiredHalfW = Math.max(refHalfW, span.width * 0.5 + 0.14);
+    const centerX = span.centerX * this.centerBias;
+    const centerOffset = Math.abs(span.centerX - centerX);
+    const desiredHalfW = Math.max(refHalfW, span.width * 0.5 + centerOffset + 0.14);
     const desiredHalfH = 1.44;
     const distForW = desiredHalfW / tanHalfH;
     const distForH = desiredHalfH / tanHalfV;
     // Overall size is controlled by the viewport/window, preserving this framing.
     const dist = Math.max(baseDist * referenceFovScale, distForW, distForH);
     const zDistToBird = DEFAULT_CAM_TARGET_BASE.z + DEFAULT_CAM_DIR.z * dist - MEPHISTO_REST_Z;
-    return { dist, zDistToBird, centerX: span.centerX * 0.52 };
+    return { dist, zDistToBird, centerX };
   }
 
   private computeIdealCamera(): void {
     const normal = this.computeNormalCameraMetrics();
-    if (this.edgeDock !== 'none') {
-      const aspect = Math.max(0.35, this.camera.aspect);
-      const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
-      const tanHalfH = Math.tan(vFovRad * 0.5) * aspect;
-      const dist = normal.zDistToBird; // Exact 1:1 Z distance to Mephisto so edge size equals typing size!
-      const halfW = dist * tanHalfH;
-      const edgeSign = this.edgeDock === 'left' ? -1 : 1;
-      // Tuck the body off-screen but keep the head + ruff clearly peeking out
-      // (KuroCat-style), and lower the vertical target so the rolled body's
-      // underside is fully visible instead of clipped.
-      this.idealCamTarget.set(-edgeSign * (halfW + 0.82), 0.78, MEPHISTO_REST_Z);
-      this.idealCamPos.set(
-        this.idealCamTarget.x,
-        this.idealCamTarget.y + 0.10,
-        MEPHISTO_REST_Z + dist
+    // The camera rides the same peek spring as the body, so pulling the bird out of the edge
+    // glides the framing back at exactly the pace the perch pose unwinds (no post-release snap).
+    const peek = THREE.MathUtils.clamp(this.character.getEdgeBlend(), 0, 1);
+    if (peek <= 0.001) {
+      this.idealCamTarget.set(
+        normal.centerX,
+        1.05,
+        DEFAULT_CAM_TARGET_BASE.z
       );
+      this.idealCamPos
+        .copy(this.idealCamTarget)
+        .addScaledVector(DEFAULT_CAM_DIR, normal.dist);
       return;
     }
 
+    const aspect = Math.max(0.35, this.camera.aspect);
+    const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
+    const tanHalfH = Math.tan(vFovRad * 0.5) * aspect;
+    const dist = normal.zDistToBird; // Exact 1:1 Z distance to Mephisto so edge size equals typing size!
+    const halfW = dist * tanHalfH;
+    const side = this.edgeDock !== 'none' ? this.edgeDock : this.lastEdgeSide;
+    const edgeSign = side === 'left' ? -1 : 1;
+    // Tuck the body off-screen but keep the head + ruff clearly peeking out
+    // (KuroCat-style), and lower the vertical target so the rolled body's
+    // underside is fully visible instead of clipped.
+    const centreX = normal.centerX;
+    const edgeX = -edgeSign * (halfW + 0.82);
     this.idealCamTarget.set(
-      normal.centerX,
-      1.05,
-      DEFAULT_CAM_TARGET_BASE.z
+      THREE.MathUtils.lerp(centreX, edgeX, peek),
+      THREE.MathUtils.lerp(1.05, 0.78, peek),
+      THREE.MathUtils.lerp(DEFAULT_CAM_TARGET_BASE.z, MEPHISTO_REST_Z, peek)
     );
-    this.idealCamPos
-      .copy(this.idealCamTarget)
-      .addScaledVector(DEFAULT_CAM_DIR, normal.dist);
+    const centrePosY = 1.05 + DEFAULT_CAM_DIR.y * normal.dist;
+    const centrePosZ = DEFAULT_CAM_TARGET_BASE.z + DEFAULT_CAM_DIR.z * normal.dist;
+    this.idealCamPos.set(
+      this.idealCamTarget.x,
+      THREE.MathUtils.lerp(centrePosY, 0.78 + 0.10, peek),
+      THREE.MathUtils.lerp(centrePosZ, MEPHISTO_REST_Z + dist, peek)
+    );
   }
 
   public resetCamera(): void {
@@ -1198,7 +1263,11 @@ export class MephistoScene3D {
   }
 
   private getTargetPixelRatio(): number {
-    return this.lightweightMode ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 2);
+    // Phones report dpr 3, which would rasterise ~2M pixels every frame and cook the
+    // battery. Cap much lower there; the bird is flat-shaded enough that 1.5 still reads sharp.
+    const isNarrow = window.innerWidth <= 820;
+    if (this.lightweightMode) return Math.min(window.devicePixelRatio || 1, isNarrow ? 1.25 : 1.5);
+    return Math.min(window.devicePixelRatio || 1, isNarrow ? 1.5 : 2);
   }
 
   public setLightweightMode(enabled: boolean): void {
@@ -1293,7 +1362,7 @@ export class MephistoScene3D {
     this.character.setAppearance(appearance);
     this.featherMat.color.set(appearance.featherColor);
     this.featherMat.emissive.set(
-      appearance.preset === 'mephisto-white' ? '#c8ccd8' : '#181a24'
+      appearance.preset === 'mephisto-white' ? CROW_WHITE_SHADE : '#181a24'
     );
   }
 
@@ -1589,8 +1658,31 @@ export class MephistoScene3D {
       const horizDist = Math.abs(keyPos.x - birdX);
       const isNearby = horizDist <= 0.72;
       if (isNearby) {
-        const chance = code === 'Space' || code === 'Enter' || code === 'NumpadEnter' ? 0.72 : 0.52;
+        // Was 0.52 / 0.72 — more than half of all keystrokes went to the beak, so fast typing
+        // turned into a nonstop head-bobbing marathon. A peck should be the exception that makes
+        // typing cute, not the default way the bird presses keys.
+        const chance = code === 'Space' || code === 'Enter' || code === 'NumpadEnter' ? 0.34 : 0.18;
         useBeakOnly = Math.random() < chance;
+      }
+    }
+
+    if (useBeakOnly) {
+      // Throttle: nearby mode gets one peck per 280ms and rests after three in a row. Without this
+      // a burst of typing still produced a machine-gun bob even with the lower odds. A custom key
+      // list is an explicit request ("peck THIS key"), so it is allowed to be more eager.
+      const custom = this.peckMode === 'custom';
+      const minGap = custom ? 180 : 300;
+      const streakLimit = custom ? 5 : 2;
+      const restMs = custom ? 1000 : 2400;
+      if (now - this.lastBeakPeckAt < minGap || now < this.beakPeckRestUntil) {
+        useBeakOnly = false;
+      } else {
+        this.lastBeakPeckAt = now;
+        this.beakPeckStreak += 1;
+        if (this.beakPeckStreak >= streakLimit) {
+          this.beakPeckStreak = 0;
+          this.beakPeckRestUntil = now + restMs;
+        }
       }
     }
 
@@ -1914,12 +2006,27 @@ export class MephistoScene3D {
     }
 
     const curState = this.character.getBehaviorState();
+
+    // KuroCat parity: one scalar eases in *both* directions (`approach(14, dt)`) and the pose is a
+    // smoothstep-warped mix between rest and cover. No separate "lift" and "put-down" animations —
+    // the wings travel one continuous path up and back down, which is why it can be quick without
+    // reading as a snap.
+    const privacyWanted = this.privacyMode && this.edgeDock === 'none' ? 1 : 0;
+    this.privacyClose += (privacyWanted - this.privacyClose) * (1 - Math.exp(-14 * dt));
+    const privacyCover = THREE.MathUtils.smoothstep(this.privacyClose, 0.05, 0.92);
+
     const updateOne = (side: 'left' | 'right', st: WingControllerState) => {
-      if (this.privacyMode) {
-        // Raise BOTH wings around the collar to snugly cover BOTH eyes (🙈 没眼看!)
-        st.mode = 'privacy';
-        this.character.getPrivacyWingTipWorld(side, st.targetTip);
+      if (this.privacyMode && this.edgeDock === 'none') {
+        // Base pose stays folded while the mask is up; the cover mix below lifts it. Keeping the
+        // base at rest means the moment the mask releases there is nothing to catch up on — the
+        // wings only have to travel back along the blend.
+        // Perched on the screen edge the mask is skipped on purpose: the bird is already half hidden
+        // behind the edge, and raised wings there read as a stray pair of hands growing out of its
+        // shoulders. A closed eye is all the "not looking" signal that pose needs.
+        st.mode = 'rest';
+        st.holdTimer = 0;
         st.strikePhase = 0;
+        this.character.getRestWingTipWorld(side, st.targetTip);
       } else if (this.edgeDock !== 'none') {
         if (this.edgePullPopped) {
           st.mode = 'rest';
@@ -1966,9 +2073,15 @@ export class MephistoScene3D {
         st.strikePhase = Math.max(0, st.strikePhase - dt * 6.5);
       }
 
-      // Snappy lerp when striking keys or tracking mouse, silky ease when returning to rest
+      // Snappy lerp when striking keys or tracking mouse, silky ease when returning to rest.
       const waking = this.behavior.state === 'waking';
-      const followSpeed = waking ? 5 : st.mode === 'type' ? 28 : st.mode === 'mouse' ? 18 : 9;
+      const followSpeed = waking
+        ? 5
+        : st.mode === 'type'
+        ? 28
+        : st.mode === 'mouse'
+        ? 18
+        : 9;
       const alpha = 1 - Math.exp(-followSpeed * dt);
       st.curTip.lerp(st.targetTip, alpha);
 
@@ -1980,14 +2093,21 @@ export class MephistoScene3D {
           ? 0.025
           : 0.0;
 
+      // KuroCat parity: the rendered tip is `mix(rest, cover, privacyCover)`, i.e. the wings are
+      // lifted off the flank and put back on it along one straight path driven by the same weight
+      // that widens the blade. Nothing to cross-fade, nothing to overshoot.
       const tipWithTap = this.tmpVec.copy(st.curTip);
+      if (privacyCover > 0.0005) {
+        this.character.getPrivacyWingTipWorld(side, this.tmpWingCtrl);
+        tipWithTap.lerp(this.tmpWingCtrl, privacyCover);
+      }
       if (st.mode === 'type') {
         tipWithTap.y += Math.sin(st.strikePhase * Math.PI) * 0.055 - (1 - st.strikePhase) * 0.012;
       } else if (st.mode === 'mouse' && this.activeMouseClick !== 'none') {
         tipWithTap.y -= 0.020;
       }
 
-      this.character.updateWing(side, tipWithTap, st.mode, strikeArch, dt);
+      this.character.updateWing(side, tipWithTap, st.mode, strikeArch, dt, privacyCover);
     };
 
     updateOne('left', this.leftWingState);
@@ -2057,6 +2177,33 @@ export class MephistoScene3D {
       centerY: (min.y + max.y) * 0.5,
       centerZ: (min.z + max.z) * 0.5,
     };
+  }
+
+  private fitHeldTuftInView(dt: number): void {
+    let targetZoom = 1;
+    if (this.behavior.held || this.behavior.state === 'grabbed') {
+      const tuft = this.character.tuftGroup;
+      tuft.updateWorldMatrix(true, true);
+      this.camera.updateMatrixWorld();
+      this.tmpBox.setFromObject(tuft);
+      if (!this.tmpBox.isEmpty()) {
+        let top = 0;
+        const { min, max } = this.tmpBox;
+        for (const x of [min.x, max.x]) {
+          for (const z of [min.z, max.z]) {
+            top = Math.max(top, this.tmpCorner.set(x, max.y, z).project(this.camera).y);
+          }
+        }
+        if (top > 0) targetZoom = Math.min(1, 0.91 * this.camera.zoom / top);
+      }
+    }
+    const zoom = targetZoom < this.camera.zoom
+      ? targetZoom
+      : THREE.MathUtils.lerp(this.camera.zoom, targetZoom, 1 - Math.exp(-8 * dt));
+    if (Math.abs(zoom - this.camera.zoom) > 0.00001) {
+      this.camera.zoom = Math.abs(zoom - 1) < 0.001 ? 1 : zoom;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private fitPullingKeyboardInView(): void {
@@ -2133,6 +2280,7 @@ export class MephistoScene3D {
         this.edgePreview !== 'none' ||
         this.edgePreviewBlend > 0.01 ||
         this.resettingCamera ||
+        this.camera.zoom !== 1 ||
         this.isPointerDown ||
         this.feathers.length > 0 ||
         this.moodSprites.length > 0 ||
@@ -2170,23 +2318,22 @@ export class MephistoScene3D {
       this.syncBehavior();
 
       if (this.petParticleCooldown > 0) this.petParticleCooldown -= dt;
-      if (this.petQuoteCooldown > 0) this.petQuoteCooldown -= dt;
 
       this.updateAutoDemo(dt);
       this.peripherals.update(dt);
       this.character.update(dt);
       this.edgePreviewBlend += ((this.edgePreview !== 'none' ? 1 : 0) - this.edgePreviewBlend) * (1 - Math.exp(-14 * dt));
       if (this.edgePreview === 'none' && this.edgePreviewBlend < 0.004) this.edgePreviewBlend = 0;
-      const keyboardReveal = this.edgeDock === 'none'
-        ? 1 - this.edgePreviewBlend
-        : THREE.MathUtils.smoothstep(this.edgePullProgress, 0.65, 1);
+      const keyboardReveal = 1 - this.character.getEdgeBlend();
       const keyboardOffsetTarget = this.edgeDock === 'none'
         ? (this.edgePreview === 'none' ? 0 : this.character.getCurrentWorldX() * this.edgePreviewBlend)
         : this.character.getCurrentWorldX() * keyboardReveal;
       this.edgeKeyboardOffsetX += (keyboardOffsetTarget - this.edgeKeyboardOffsetX) * (1 - Math.exp(-18 * dt));
       this.peripherals.root.visible = keyboardReveal > 0.01;
       this.peripherals.root.position.x += this.edgeKeyboardOffsetX;
-      this.peripherals.root.position.y -= (1 - keyboardReveal) * 0.3;
+      // Desk sinks away with the perch amount instead of blinking out (KuroCat lowers its desk by
+      // `peek * 1.65`), so grabbing the bird from the edge slides the keyboard back up into frame.
+      this.peripherals.root.position.y -= (1 - keyboardReveal) * 1.0;
       this.peripherals.root.scale.setScalar(0.75 + keyboardReveal * 0.25);
       this.updateWings(dt);
       this.updateParticles(dt);
@@ -2194,10 +2341,16 @@ export class MephistoScene3D {
       // Hard-hide the fake contact shadow the moment the bird starts heading for an edge
       // (matches KuroCat: `catShadow.visible = peek < 0.35`). The opacity ramp below is kept
       // as a second, smooth fallback for the transition frames.
-      this.contactShadowGroup.visible =
-        this.edgeDock === 'none' && this.edgePreview === 'none' && this.edgePreviewBlend < 0.02;
+      this.contactShadowGroup.visible = this.character.getEdgeBlend() < 0.35;
       this.contactShadowGroup.position.x = this.character.getCurrentWorldX();
       this.contactShadowMat.opacity = this.contactShadowFullOpacity * keyboardReveal;
+
+      // Ride the peek spring: while the perch unwinds (or winds up) the framing has to chase it
+      // every frame, otherwise the camera would still be parked at the edge after the bird is pulled out.
+      if (this.character.getEdgeBlend() > 0.001) {
+        this.computeIdealCamera();
+        this.resettingCamera = true;
+      }
 
       // Smooth camera reset & responsive framing glide
       if (this.resettingCamera) {
@@ -2215,6 +2368,7 @@ export class MephistoScene3D {
       }
 
       this.controls.update();
+      this.fitHeldTuftInView(dt);
       this.fitPullingKeyboardInView();
       this.renderer.render(this.scene, this.camera);
 
@@ -2239,8 +2393,6 @@ export class MephistoScene3D {
     this.disposed = true;
     this.interactionEvents.abort();
     this.clearWindowDragState();
-    if (this.edgePullTimer !== null) window.clearTimeout(this.edgePullTimer);
-    this.edgePullTimer = null;
     if (this.longPressTimer !== null) window.clearTimeout(this.longPressTimer);
     if (this.mouseWorkTimer !== null) window.clearTimeout(this.mouseWorkTimer);
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);

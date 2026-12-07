@@ -24,6 +24,12 @@ export class SoundEffectsSynth {
   private volume = 1;
   private noiseBuffer: AudioBuffer | null = null;
   private unlockBound = false;
+  private deviceWatcherBound = false;
+  private rebuildTimer: number | null = null;
+  private idleCloseTimer: number | null = null;
+  private lastHealthRealMs = 0;
+  private lastHealthCtxTime = 0;
+  private lastForcedRebuildMs = 0;
 
   public bindUnlock(): void {
     if (this.unlockBound || typeof window === 'undefined') return;
@@ -108,6 +114,94 @@ export class SoundEffectsSynth {
     return this.ensureContext() ? this.output : null;
   }
 
+  public touchActivity(): void {
+    if (typeof window === 'undefined') return;
+    if (this.idleCloseTimer !== null) window.clearTimeout(this.idleCloseTimer);
+    this.idleCloseTimer = window.setTimeout(() => {
+      this.idleCloseTimer = null;
+      this.teardown();
+    }, 30_000);
+  }
+
+  public teardown(): void {
+    if (this.idleCloseTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.idleCloseTimer);
+      this.idleCloseTimer = null;
+    }
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.output = null;
+    this.noiseBuffer = null;
+    this.lastHealthRealMs = 0;
+    this.lastHealthCtxTime = 0;
+    if (ctx) {
+      try {
+        ctx.onstatechange = null;
+        void ctx.close().catch(() => {});
+      } catch {
+        // Ignore already closed context.
+      }
+    }
+  }
+
+  private scheduleRebuild(): void {
+    if (typeof window === 'undefined') return;
+    if (this.rebuildTimer !== null) return;
+    this.rebuildTimer = window.setTimeout(() => {
+      this.rebuildTimer = null;
+      this.teardown();
+    }, 280);
+  }
+
+  private attachDeviceWatcher(): void {
+    if (this.deviceWatcherBound || typeof navigator === 'undefined') return;
+    try {
+      const media = navigator.mediaDevices;
+      if (media && typeof media.addEventListener === 'function') {
+        media.addEventListener('devicechange', () => this.scheduleRebuild());
+        this.deviceWatcherBound = true;
+      }
+    } catch {
+      // Restricted WebView environments may deny navigator.mediaDevices.
+    }
+  }
+
+  private checkContextHealth(ctx: AudioContext): void {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const state = ctx.state as string;
+    if (state === 'closed' || state === 'interrupted') {
+      if (now - this.lastForcedRebuildMs >= 1500) {
+        this.lastForcedRebuildMs = now;
+        this.teardown();
+      }
+      return;
+    }
+    const ctxTime = ctx.currentTime;
+    if (!Number.isFinite(ctxTime)) {
+      if (now - this.lastForcedRebuildMs >= 1500) {
+        this.lastForcedRebuildMs = now;
+        this.teardown();
+      }
+      return;
+    }
+    if (this.lastHealthRealMs === 0) {
+      this.lastHealthRealMs = now;
+      this.lastHealthCtxTime = ctxTime;
+      return;
+    }
+    const realDelta = now - this.lastHealthRealMs;
+    const ctxDelta = ctxTime - this.lastHealthCtxTime;
+    if (realDelta >= 700) {
+      if (ctxDelta < 0.005 && now - this.lastForcedRebuildMs >= 2000) {
+        this.lastForcedRebuildMs = now;
+        this.teardown();
+        return;
+      }
+      this.lastHealthRealMs = now;
+      this.lastHealthCtxTime = ctxTime;
+    }
+  }
+
   public setMasterVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(1, volume));
     if (this.ctx && this.output) {
@@ -116,7 +210,13 @@ export class SoundEffectsSynth {
   }
 
   private ensureContext(): AudioContext | null {
-    if (this.ctx) return this.ctx;
+    if (this.ctx) {
+      this.checkContextHealth(this.ctx);
+    }
+    if (this.ctx) {
+      this.touchActivity();
+      return this.ctx;
+    }
     if (typeof window === 'undefined') return null;
     const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return null;
@@ -125,8 +225,17 @@ export class SoundEffectsSynth {
       const output = ctx.createGain();
       output.gain.value = this.volume;
       output.connect(ctx.destination);
+      ctx.onstatechange = () => {
+        if (this.ctx !== ctx) return;
+        const state = ctx.state as string;
+        if (state === 'closed' || state === 'interrupted') {
+          this.scheduleRebuild();
+        }
+      };
+      this.attachDeviceWatcher();
       this.ctx = ctx;
       this.output = output;
+      this.touchActivity();
       return ctx;
     } catch {
       return null;

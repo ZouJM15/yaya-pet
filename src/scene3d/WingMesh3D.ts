@@ -39,6 +39,11 @@ export class WingMesh3D {
   private readonly normal = new THREE.Vector3();
   private readonly outAxis = new THREE.Vector3();
 
+  /** Scratch vectors for blending the eye-covering pose in and out (see `privacyBlend`). */
+  private readonly tmpNormal = new THREE.Vector3();
+  private readonly privacyP1 = new THREE.Vector3();
+  private readonly privacyP2 = new THREE.Vector3();
+
   constructor(
     side: WingSide,
     material: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial,
@@ -132,7 +137,8 @@ export class WingMesh3D {
     tipWorld: THREE.Vector3,
     mode: WingPoseMode,
     archLift: number,
-    dt: number
+    dt: number,
+    privacyWeight = mode === 'privacy' ? 1 : 0
   ): void {
     if (!this.shoulderInitialized) {
       this.curShoulder.copy(shoulderWorld);
@@ -145,32 +151,32 @@ export class WingMesh3D {
     this.dir.subVectors(this.p3, this.p0);
     const dist = Math.max(0.32, this.dir.length());
 
+    // 0 = folded along the flank, 1 = arched up over the eye. The caller owns this weight (one eased
+    // curve shared with the tip's travel), so the silhouette can never slide out from under the
+    // wing's own motion. Selecting the pose by `mode` instead made both wings jump from the eye
+    // anchors to the folded shape in a single frame the moment privacy ended — the wings teleported
+    // down rather than being lowered.
+    const pv = THREE.MathUtils.clamp(privacyWeight, 0, 1);
+
+
     if (mode === 'type' || mode === 'mouse') {
       // Sleek dorsal blade angled toward camera/upward so the reaching wing reads as a clean graphic arc
       this.targetPrefNormal.set(this.sideSign * 0.28, 0.86, 0.42).normalize();
-    } else if (mode === 'privacy') {
-      this.targetPrefNormal.set(this.sideSign * 0.14, 0.10, 0.98).normalize();
     } else {
       // Folded snugly flat against the side of the pear torso
       this.targetPrefNormal.set(this.sideSign * 0.85, 0.22, 0.48).normalize();
+    }
+    if (pv > 0.0005) {
+      // Facing the camera flat-on while it covers the eye
+      this.tmpNormal.set(this.sideSign * 0.14, 0.10, 0.98).normalize();
+      this.targetPrefNormal.lerp(this.tmpNormal, pv).normalize();
     }
 
     const normLerp = 1 - Math.exp(-14 * dt);
     this.curPrefNormal.lerp(this.targetPrefNormal, normLerp).normalize();
 
     const s = this.bodyScale;
-    if (mode === 'privacy') {
-      this.p1.set(
-        this.p0.x + this.sideSign * 0.46 * s,
-        this.p0.y - 0.08 * s,
-        this.p0.z + 0.36 * s
-      );
-      this.p2.set(
-        this.p3.x + this.sideSign * 0.50 * s,
-        this.p3.y - 0.06 * s,
-        this.p3.z + 0.14 * s
-      );
-    } else if (mode === 'rest') {
+    if (mode === 'rest' || mode === 'privacy') {
       // Hugs the body contour sleekly instead of sticking out symmetrically like a round mitten
       this.p1.set(
         this.p0.x + this.dir.x * 0.34 + this.sideSign * 0.045 * s,
@@ -198,6 +204,22 @@ export class WingMesh3D {
         this.p0.y + this.dir.y * 0.68 + lift2,
         this.p0.z + this.dir.z * 0.70 + 0.02 * s
       );
+    }
+
+    if (pv > 0.0005) {
+      // The eye-covering arch, blended on top of whichever pose is current.
+      this.privacyP1.set(
+        this.p0.x + this.sideSign * 0.46 * s,
+        this.p0.y - 0.08 * s,
+        this.p0.z + 0.36 * s
+      );
+      this.privacyP2.set(
+        this.p3.x + this.sideSign * 0.50 * s,
+        this.p3.y - 0.06 * s,
+        this.p3.z + 0.14 * s
+      );
+      this.p1.lerp(this.privacyP1, pv);
+      this.p2.lerp(this.privacyP2, pv);
     }
 
     const scaleFactor = THREE.MathUtils.clamp(1.02 - (dist / s - 0.65) * 0.06, 0.86, 1.04) * s;
@@ -229,26 +251,35 @@ export class WingMesh3D {
       if (t < 0.07) {
         const k = t / 0.07;
         capScale = Math.sqrt(Math.max(0, 1 - (1 - k) * (1 - k)));
-      } else if (mode === 'privacy' && t > 0.72) {
-        const k = (t - 0.72) / 0.28;
-        capScale = Math.pow(Math.max(0, 1 - k * k), 0.55);
-      } else if (mode !== 'privacy' && t > 0.52) {
-        const k = (t - 0.52) / 0.48;
-        capScale = Math.pow(Math.max(0, 1 - k * k), 0.56) * (1 - 0.24 * k);
+      } else {
+        // Both tapers are evaluated on every point and cross-faded, so the wing tip keeps its
+        // rounded silhouette for the whole descent instead of popping between two outlines.
+        let foldedCap = 1;
+        if (t > 0.52) {
+          const k = (t - 0.52) / 0.48;
+          foldedCap = Math.pow(Math.max(0, 1 - k * k), 0.56) * (1 - 0.24 * k);
+        }
+        let coverCap = 1;
+        if (t > 0.72) {
+          const k = (t - 0.72) / 0.28;
+          coverCap = Math.pow(Math.max(0, 1 - k * k), 0.55);
+        }
+        capScale = foldedCap + (coverCap - foldedCap) * pv;
       }
 
       // Streamlined avian wing-blade chord
       const belly = Math.sin(Math.pow(t, 0.68) * Math.PI);
-      const privacyWide = mode === 'privacy' ? 1.65 : mode === 'rest' ? 1.06 : 0.94;
-      const baseHalfChord = (0.068 + 0.064 * belly) * scaleFactor * privacyWide * capScale;
+      const foldedWide = mode === 'rest' || mode === 'privacy' ? 1.06 : 0.94;
+      const widthWide = foldedWide + (1.65 - foldedWide) * pv;
+      const baseHalfChord = (0.068 + 0.064 * belly) * scaleFactor * widthWide * capScale;
 
       // Soft, smoothly-rounded primary-feather undulations on the trailing edge (no sharp triangle kinks)
       const barb1 = Math.exp(-Math.pow((t - 0.62) / 0.08, 2)) * 0.011 * scaleFactor * capScale;
       const barb2 = Math.exp(-Math.pow((t - 0.77) / 0.07, 2)) * 0.009 * scaleFactor * capScale;
-      const trailingNotch = mode === 'privacy' ? 0 : barb1 + barb2;
+      const trailingNotch = (barb1 + barb2) * (1 - pv);
 
       // Wing thickness kept identical to 1d87438
-      const halfThick = baseHalfChord * (mode === 'privacy' ? 0.48 : 0.44);
+      const halfThick = baseHalfChord * (0.44 + 0.04 * pv);
 
       for (let j = 0; j < RAD_SEGS; j++) {
         const { x: c, y: sn } = ringDirections[j];

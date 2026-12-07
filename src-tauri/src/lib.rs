@@ -1,15 +1,18 @@
 use rdev::{listen, Button, Event, EventType, Key};
 use serde::Serialize;
-use serde_json::{json, Value};
 use std::thread;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 mod desktop;
+mod desktop_settings;
+mod logger;
+#[cfg(windows)]
+mod updater;
+#[cfg(windows)]
+mod win_guard;
 static INPUT_READY: AtomicBool = AtomicBool::new(false);
-static KEY_EVENTS: AtomicU64 = AtomicU64::new(0);
-static MOUSE_EVENTS: AtomicU64 = AtomicU64::new(0);
 
 #[tauri::command]
 fn desktop_ready() -> bool {
@@ -88,26 +91,46 @@ fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
+fn get_windows_update_status() -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    return serde_json::to_value(updater::get_update_status().map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string());
+    #[cfg(not(windows))]
+    Ok(serde_json::json!({
+        "currentVersion": env!("CARGO_PKG_VERSION"),
+        "state": "unsupported",
+        "latestVersion": null,
+        "checking": false,
+    }))
+}
+
+#[tauri::command]
+async fn check_windows_update(force: Option<bool>) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    return updater::check_windows_update(force.unwrap_or(false)).await;
+    #[cfg(not(windows))]
+    { let _ = force; Err("当前系统暂不支持应用内更新".into()) }
+}
+
+#[tauri::command]
+async fn install_windows_update(app: AppHandle, version: String) -> Result<(), String> {
+    #[cfg(windows)]
+    return updater::install_windows_update(app, version).await;
+    #[cfg(not(windows))]
+    { let _ = (app, version); Err("当前系统暂不支持应用内更新".into()) }
+}
+
+#[tauri::command]
 fn set_window_bounds(window: tauri::WebviewWindow, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let px = (x as f64 * scale).round() as i32;
     let py = (y as f64 * scale).round() as i32;
-    let pw = (width as f64 * scale).round() as i32;
-    let ph = (height as f64 * scale).round() as i32;
-
-    #[cfg(windows)]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
-        let hwnd = windows::Win32::Foundation::HWND(window.hwnd().map_err(|e| e.to_string())?.0);
-        unsafe { SetWindowPos(hwnd, None, px, py, pw, ph, SWP_NOACTIVATE | SWP_NOZORDER) }
-            .map_err(|e| e.to_string())
-    }
-
-    #[cfg(not(windows))]
-    {
-        window.set_position(tauri::PhysicalPosition::new(px, py)).map_err(|e| e.to_string())?;
-        window.set_size(tauri::PhysicalSize::new(pw as u32, ph as u32)).map_err(|e| e.to_string())
-    }
+    window
+        .set_size(tauri::LogicalSize::new(f64::from(width), f64::from(height)))
+        .map_err(|e| e.to_string())?;
+    window
+        .set_position(tauri::PhysicalPosition::new(px, py))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -140,7 +163,23 @@ fn reset_window_center(app: AppHandle) {
 
 #[tauri::command]
 fn quit_app(app: AppHandle) {
+    logger::log("INFO", "App exiting via quit_app");
     app.exit(0);
+}
+
+#[tauri::command]
+fn open_log_folder() -> Result<String, String> {
+    logger::open_log_folder()
+}
+
+#[tauri::command]
+fn write_frontend_log(level: String, message: String) {
+    logger::log(&level, &message);
+}
+
+#[tauri::command]
+fn set_edge_dock_side(side: String) {
+    desktop::set_edge_dock(&side);
 }
 
 #[derive(Clone, Serialize)]
@@ -174,15 +213,6 @@ struct MouseClickPayload {
 struct MouseWheelPayload {
     #[serde(rename = "deltaY")]
     delta_y: i64,
-}
-
-#[derive(Clone, Serialize)]
-struct McpCommandPayload {
-    action: String,
-    mood: Option<String>,
-    text: Option<String>,
-    #[serde(rename = "durationMs")]
-    duration_ms: Option<u64>,
 }
 
 fn classify_key(key: &Key) -> &'static str {
@@ -245,18 +275,25 @@ fn start_global_input_listener(app: AppHandle) {
             if let Err(err) = result { eprintln!("Global input listener error: {:?}", err); }
         });
         let mut last_mouse = Instant::now() - Duration::from_secs(1);
+        let mut last_unknown_log = Instant::now() - Duration::from_secs(30);
         let password_detector = desktop::PasswordDetector::new();
         let mut password_focused = false;
         for event_type in receiver {
         match event_type {
             EventType::KeyPress(key) => {
-                let focused = password_detector.focused();
+                if matches!(key, Key::Unknown(_)) {
+                    if last_unknown_log.elapsed() >= Duration::from_secs(10) {
+                        last_unknown_log = Instant::now();
+                        logger::log("WARN", &format!("Ignored non-keyboard HID key press: {:?}", key));
+                    }
+                    continue;
+                }
+                let focused = desktop::password_mask_active(&password_detector);
                 if focused != password_focused {
                     password_focused = focused;
                     let _ = app.emit("privacy-mode", focused);
                 }
                 if focused { continue; }
-                KEY_EVENTS.fetch_add(1, Ordering::Relaxed);
                 let payload = KeyEventPayload {
                     key: format!("{:?}", key),
                     zone: classify_key(&key),
@@ -265,7 +302,10 @@ fn start_global_input_listener(app: AppHandle) {
                 let _ = app.emit("global-key", payload);
             }
             EventType::KeyRelease(key) => {
-                let focused = password_detector.focused();
+                if matches!(key, Key::Unknown(_)) {
+                    continue;
+                }
+                let focused = desktop::password_mask_active(&password_detector);
                 if focused != password_focused {
                     password_focused = focused;
                     let _ = app.emit("privacy-mode", focused);
@@ -279,27 +319,32 @@ fn start_global_input_listener(app: AppHandle) {
                 let _ = app.emit("global-key", payload);
             }
             EventType::MouseMove { x, y } => {
-                MOUSE_EVENTS.fetch_add(1, Ordering::Relaxed);
                 if last_mouse.elapsed() < Duration::from_millis(10) { continue; }
                 last_mouse = Instant::now();
                 if let Some(window) = app.get_webview_window("main") {
-                    let monitor = window.available_monitors().ok().and_then(|monitors| {
-                        monitors.into_iter().find(|m| {
-                            let p = m.position(); let s = m.size();
-                            x >= p.x as f64 && y >= p.y as f64 && x < p.x as f64 + s.width as f64 && y < p.y as f64 + s.height as f64
-                        })
-                    });
-                    if let (Some(monitor), Ok(pos), Ok(scale)) = (monitor, window.inner_position(), window.scale_factor()) {
-                        let nx = ((x - monitor.position().x as f64) / monitor.size().width as f64 * 2.0 - 1.0).clamp(-1.0, 1.0);
-                        let ny = ((y - monitor.position().y as f64) / monitor.size().height as f64 * 2.0 - 1.0).clamp(-1.0, 1.0);
-                        let _ = app.emit("global-mouse", MouseEventPayload {
-                            nx,
-                            ny,
-                            client_x: (x - pos.x as f64) / scale,
-                            client_y: (y - pos.y as f64) / scale,
-                            screen_x: x / scale,
-                            screen_y: y / scale,
+                    if let (Ok(pos), Ok(scale)) = (window.inner_position(), window.scale_factor()) {
+                        #[cfg(target_os = "macos")]
+                        let (px, py) = (x * scale, y * scale);
+                        #[cfg(not(target_os = "macos"))]
+                        let (px, py) = (x, y);
+                        let monitor = window.available_monitors().ok().and_then(|monitors| {
+                            monitors.into_iter().find(|m| {
+                                let p = m.position(); let s = m.size();
+                                px >= p.x as f64 && py >= p.y as f64 && px < p.x as f64 + s.width as f64 && py < p.y as f64 + s.height as f64
+                            })
                         });
+                        if let Some(monitor) = monitor {
+                            let nx = ((px - monitor.position().x as f64) / monitor.size().width as f64 * 2.0 - 1.0).clamp(-1.0, 1.0);
+                            let ny = ((py - monitor.position().y as f64) / monitor.size().height as f64 * 2.0 - 1.0).clamp(-1.0, 1.0);
+                            let _ = app.emit("global-mouse", MouseEventPayload {
+                                nx,
+                                ny,
+                                client_x: (px - pos.x as f64) / scale,
+                                client_y: (py - pos.y as f64) / scale,
+                                screen_x: px / scale,
+                                screen_y: py / scale,
+                            });
+                        }
                     }
                 }
             }
@@ -341,151 +386,50 @@ fn start_global_input_listener(app: AppHandle) {
     });
 }
 
-fn start_mcp_server(app: AppHandle) {
-    thread::spawn(move || {
-        let server = match tiny_http::Server::http("127.0.0.1:17420") {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("MCP HTTP server failed to bind 127.0.0.1:17420: {}", e);
-                return;
-            }
-        };
-
-        for mut request in server.incoming_requests() {
-            let mut body = String::new();
-            if request.as_reader().read_to_string(&mut body).is_err() {
-                continue;
-            }
-
-            let req_json: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-            let id = req_json.get("id").cloned().unwrap_or(Value::Null);
-            let method = req_json
-                .get("method")
-                .and_then(|m| m.as_str())
-                .unwrap_or("");
-
-            let result = match method {
-                "initialize" => json!({
-                    "protocolVersion": "2024-11-05",
-                    "serverInfo": { "name": "yaya-pet", "version": "0.1.0" },
-                    "capabilities": { "tools": {} }
-                }),
-                "tools/list" => json!({
-                    "tools": [
-                        {
-                            "name": "set_mood",
-                            "description": "Switch Yaya's expression/mood (normal, privacy, angry, bored, sleep, thinking, proud, elegant, alert, reject, dizzy)",
-                            "inputSchema": {
-                                "type": "object",
-                                "properties": {
-                                    "mood": { "type": "string" }
-                                },
-                                "required": ["mood"]
-                            }
-                        },
-                        {
-                            "name": "speak",
-                            "description": "Show a speech bubble above Yaya",
-                            "inputSchema": {
-                                "type": "object",
-                                "properties": {
-                                    "text": { "type": "string" },
-                                    "durationMs": { "type": "number" }
-                                },
-                                "required": ["text"]
-                            }
-                        },
-                        {
-                            "name": "get_runtime_status",
-                            "description": "Read whether global input is listening and cumulative event counts, without key values",
-                            "inputSchema": { "type": "object", "properties": {} }
-                        }
-                    ]
-                }),
-                "tools/call" => {
-                    let params = req_json.get("params").cloned().unwrap_or(Value::Null);
-                    let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-
-                    match name {
-                        "get_runtime_status" => json!({ "content": [{ "type": "text", "text": json!({
-                            "inputReady": INPUT_READY.load(Ordering::Relaxed),
-                            "keyEvents": KEY_EVENTS.load(Ordering::Relaxed),
-                            "mouseEvents": MOUSE_EVENTS.load(Ordering::Relaxed)
-                        }).to_string() }] }),
-                        "set_mood" => {
-                            let mood = args
-                                .get("mood")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("normal")
-                                .to_string();
-                            let _ = app.emit(
-                                "mcp-command",
-                                McpCommandPayload {
-                                    action: "set_mood".into(),
-                                    mood: Some(mood.clone()),
-                                    text: None,
-                                    duration_ms: None,
-                                },
-                            );
-                            json!({ "content": [{ "type": "text", "text": format!("Yaya mood set to {}", mood) }] })
-                        }
-                        "speak" => {
-                            let text = args
-                                .get("text")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("嘎！")
-                                .to_string();
-                            let duration_ms = args.get("durationMs").and_then(|v| v.as_u64());
-                            let _ = app.emit(
-                                "mcp-command",
-                                McpCommandPayload {
-                                    action: "speak".into(),
-                                    mood: None,
-                                    text: Some(text.clone()),
-                                    duration_ms,
-                                },
-                            );
-                            json!({ "content": [{ "type": "text", "text": format!("Yaya said: {}", text) }] })
-                        }
-                        _ => json!({ "content": [{ "type": "text", "text": "Unknown tool" }], "isError": true }),
-                    }
-                }
-                _ => json!({}),
-            };
-
-            let response_json = json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": result
-            });
-
-            let header = tiny_http::Header::from_bytes(
-                &b"Content-Type"[..],
-                &b"application/json"[..],
-            )
-            .unwrap();
-            let resp = tiny_http::Response::from_string(response_json.to_string()).with_header(header);
-            let _ = request.respond(resp);
-        }
-    });
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| desktop::show(app)))
+    logger::init();
+    #[cfg(windows)]
+    {
+        win_guard::init_kill_on_close_job();
+        win_guard::configure_webview2_user_data_dir();
+    }
+
+    let build_result = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            logger::log("INFO", "Second instance detected; waking existing window");
+            desktop::show(app);
+        }))
         .plugin(tauri_plugin_window_state::Builder::default()
             .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
             .build())
-        .invoke_handler(tauri::generate_handler![desktop_ready, foreground_fullscreen, autostart_enabled, set_autostart_enabled, set_window_bounds, move_window_fast, reset_window_center, quit_app])
+        .invoke_handler(tauri::generate_handler![desktop_ready, foreground_fullscreen, autostart_enabled, set_autostart_enabled, get_windows_update_status, check_windows_update, install_windows_update, set_window_bounds, move_window_fast, reset_window_center, quit_app, open_log_folder, write_frontend_log, set_edge_dock_side, desktop_settings::get_settings, desktop_settings::update_settings, desktop_settings::create_settings_window, desktop_settings::hide_settings_window])
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
             desktop::setup(app)?;
-            let handle = app.handle().clone();
-            start_global_input_listener(handle.clone());
-            start_mcp_server(handle);
+            start_global_input_listener(app.handle().clone());
+            #[cfg(windows)]
+            tauri::async_runtime::spawn(async {
+                let _ = updater::check_windows_update(false).await;
+            });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Yaya Pet");
+        .build(tauri::generate_context!());
+
+    match build_result {
+        Ok(app) => {
+            app.run(|_, _| {});
+        }
+        Err(err) => {
+            let msg = format!("鸦鸦桌宠启动失败：\n{err}\n\n诊断日志目录：{}", logger::log_dir().display());
+            logger::log("ERROR", &format!("Tauri build failed: {err}"));
+            #[cfg(windows)]
+            win_guard::show_startup_error_box("鸦鸦桌宠启动失败", &msg);
+            #[cfg(not(windows))]
+            panic!("{msg}");
+        }
+    }
 }

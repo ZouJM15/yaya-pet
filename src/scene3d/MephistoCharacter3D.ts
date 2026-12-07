@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { WingMesh3D, type WingPoseMode } from './WingMesh3D';
-import { CROW_GREY_HEX, CROW_SHEEN_HEX, CROW_PLUSH_FINISH } from './crowPalette';
+import {
+  CROW_COLLAR_WHITE,
+  CROW_GREY_HEX,
+  CROW_PLUSH_FINISH,
+  CROW_SHEEN_HEX,
+  CROW_WHITE_PLUME,
+} from './crowPalette';
 import type {
   BeakStyle,
   BehaviorState3D,
@@ -734,7 +740,7 @@ export class MephistoCharacter3D {
   private readonly lowerBeakPivot = new THREE.Group();
   private readonly beakGroup = new THREE.Group();
   private readonly tailGroup = new THREE.Group();
-  private readonly tuftGroup = new THREE.Group();
+  public readonly tuftGroup = new THREE.Group();
   private readonly torsoMesh: THREE.Mesh;
   private readonly restBodyPos: Float32Array;
   private readonly headBendWeights: Float32Array;
@@ -767,6 +773,7 @@ export class MephistoCharacter3D {
   private readonly angryBadge: THREE.Sprite;
   private readonly singMicRig: { group: THREE.Group; notes: THREE.Sprite[]; accentMat: THREE.MeshStandardMaterial };
   private readonly grabHandsGroup: THREE.Group;
+  private readonly grabHandMats: THREE.MeshStandardMaterial[] = [];
   private readonly edgeFistsGroup: THREE.Group;
   private readonly dizzyHaloGroup: THREE.Group;
   private readonly sleepZzzRig: { group: THREE.Group; sprites: THREE.Sprite[] };
@@ -813,7 +820,15 @@ export class MephistoCharacter3D {
   private idleMouseSign: -1 | 1 = -1;
   private idleAsymBlend = 1.0;
   private edgeDock: EdgeDockSide = 'none';
+  // Edge-peek is driven by a critically-ish damped spring (KuroCat's `sPeek`, 4.4Hz / 0.72) instead of a
+  // plain exponential ease. The spring gives the perch a real "settle" — it accelerates into the edge,
+  // overshoots a hair, then breathes back — which reads as weight rather than a linear slide.
   private edgeBlend = 0;
+  private edgeBlendVel = 0;
+  private edgeTargetWeight = 0;
+  /** How far the body rolls onto its side when perched. 1 = the desktop wrap-around;
+   *  the browser stage lowers it so the bird stays readable inside a fixed frame. */
+  private edgeLeanScale = 1;
   private edgeSignCur: -1 | 1 = -1;
   private edgeNodPos = 0;
   private edgeNodVel = 0;
@@ -999,6 +1014,18 @@ export class MephistoCharacter3D {
 
     this.grabHandsGroup = createGrabHandsGroup();
     this.torsoGroup.add(this.grabHandsGroup);
+    // The cupping hands are shared materials per side, so collect them once and fade them in
+    // instead of scaling the group from zero — a scale-from-origin made them look like they were
+    // growing out of the bird's belly.
+    this.grabHandsGroup.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (!mat || this.grabHandMats.includes(mat)) return;
+      mat.transparent = true;
+      mat.opacity = 0;
+      this.grabHandMats.push(mat);
+    });
 
     this.edgeFistsGroup = this.buildEdgeFists();
     this.torsoGroup.add(this.edgeFistsGroup);
@@ -1093,10 +1120,10 @@ export class MephistoCharacter3D {
     group.visible = false;
 
     const fistMat = new THREE.MeshStandardMaterial({
-      color: 0xf5f4f2,
+      color: CROW_WHITE_PLUME,
       roughness: 0.82,
       metalness: 0.0,
-      emissive: new THREE.Color(0xf5f4f2),
+      emissive: new THREE.Color(CROW_WHITE_PLUME),
       emissiveIntensity: 0,
     });
     // Keep the fists tinted to the current body colour when the preset changes.
@@ -1487,7 +1514,7 @@ export class MephistoCharacter3D {
     const isMephisto = next.preset === 'mephisto-dark' || next.preset === 'mephisto-white';
     this.collarMesh.visible = isMephisto;
     if (isMephisto) {
-      this.collarMat.color.set(next.preset === 'mephisto-white' ? '#f7b7c8' : '#f5f6fa');
+      this.collarMat.color.set(next.preset === 'mephisto-white' ? '#f7b7c8' : CROW_COLLAR_WHITE);
     }
 
     this.beakMat.color.set(next.beakColor);
@@ -1504,7 +1531,12 @@ export class MephistoCharacter3D {
     this.idleAsymBlend = active ? 1.0 : 0.0;
   }
 
-  public setEdgeDock(dock: EdgeDockSide): void {
+  /**
+   * @param weight 0..1 peek amount. Drag preview uses 0.90 so that releasing the bird
+   *               still has the last 10% to travel — that final settle is what sells the dock.
+   */
+  public setEdgeDock(dock: EdgeDockSide, weight = 1): void {
+    const wasDocked = this.edgeDock !== 'none';
     this.edgeDock = dock;
     if (dock !== 'none') {
       this.edgeSignCur = dock === 'left' ? -1 : 1;
@@ -1512,9 +1544,13 @@ export class MephistoCharacter3D {
       this.edgeNodVel = 0;
       this.edgeHoverTarget = 0;
       this.edgePullTarget = 0;
+      this.edgeTargetWeight = THREE.MathUtils.clamp(weight, 0, 1);
+      // First frame of a fresh dock: flick the spring so the body swings in with momentum.
+      if (!wasDocked && this.edgeBlend < 0.02) this.edgeBlendVel = Math.max(this.edgeBlendVel, 1.4);
     } else {
       this.edgeHoverTarget = 0;
       this.edgePullTarget = 0;
+      this.edgeTargetWeight = 0;
     }
   }
 
@@ -1522,8 +1558,18 @@ export class MephistoCharacter3D {
     return this.edgeDock;
   }
 
+  /** Live perch amount (0 = standing on the desk, 1 = fully wrapped around the screen edge). */
+  public getEdgeBlend(): number {
+    return this.edgeBlend;
+  }
+
   public setEdgeHover(hovering: boolean): void {
     this.edgeHoverTarget = hovering ? 1 : 0;
+  }
+
+  /** Scale the perch lean without touching how far the desk/keyboard retreats. */
+  public setEdgeLeanScale(scale: number): void {
+    this.edgeLeanScale = THREE.MathUtils.clamp(scale, 0, 1);
   }
 
   public setEdgePull(progress: number): void {
@@ -1635,11 +1681,12 @@ export class MephistoCharacter3D {
     tipWorld: THREE.Vector3,
     mode: WingPoseMode,
     archLift: number,
-    dt: number
+    dt: number,
+    privacyWeight = mode === 'privacy' ? 1 : 0
   ): void {
     const shoulder = this.getShoulderWorld(side);
     const wing = side === 'left' ? this.leftWing : this.rightWing;
-    wing.updateGeometry(shoulder, tipWorld, mode, archLift, dt);
+    wing.updateGeometry(shoulder, tipWorld, mode, archLift, dt, privacyWeight);
   }
 
   public update(dt: number): void {
@@ -1692,8 +1739,22 @@ export class MephistoCharacter3D {
     this.torsoMesh.scale.set(1, 1, 1);
     this.collarMesh.position.set(0, 0.85, 0.005);
     this.collarMesh.scale.set(1 - 0.05 * g, 1, 1 - 0.04 * g);
-    const edgeTarget = this.edgeDock === 'none' ? 0 : 1;
-    this.edgeBlend += (edgeTarget - this.edgeBlend) * (1 - Math.exp(-12 * dt));
+    // Edge-peek amount: spring-driven (see setEdgeDock) so the perch has momentum + a soft settle
+    // instead of the old flat exponential ease that made the whole move feel weightless.
+    // Docking is brisk (the bird commits to the edge), un-docking is softer and near-critical so the
+    // body unfolds without the snap a 4.4Hz spring gives when its target is yanked to zero.
+    {
+      const unDocking = this.edgeTargetWeight < this.edgeBlend - 0.001;
+      const w = 2 * Math.PI * (unDocking ? 3.0 : 3.8);
+      const damping = unDocking ? 0.92 : 0.78;
+      const steps = Math.max(1, Math.ceil(dt * 240));
+      const h = dt / steps;
+      for (let i = 0; i < steps; i++) {
+        this.edgeBlendVel += (w * w * (this.edgeTargetWeight - this.edgeBlend) - 2 * damping * w * this.edgeBlendVel) * h;
+        this.edgeBlend += this.edgeBlendVel * h;
+      }
+      this.edgeBlend = THREE.MathUtils.clamp(this.edgeBlend, 0, 1);
+    }
     this.applyEdgeShadowLift();
     const edgeShoulderX = 0.12 * this.edgeBlend;
     const edgeShoulderY = 0.19 * this.edgeBlend;
@@ -1753,7 +1814,7 @@ export class MephistoCharacter3D {
     const pullStretch = this.edgeBlend * Math.sin(Math.min(this.edgePullCur, 1) * Math.PI * 0.72) * 0.085;
 
     // Body rolls onto its side to peek over the edge (KuroCat-style horizontal perch).
-    const edgeLeanZ = this.edgeSignCur * 1.28 * (1 - pullRelax) * this.edgeBlend;
+    const edgeLeanZ = this.edgeSignCur * 1.28 * this.edgeLeanScale * (1 - pullRelax) * this.edgeBlend;
     const edgeTurnY = -this.edgeSignCur * 0.10 * (1 - pullRelax) * this.edgeBlend;
 
     const nodAcc = -240 * this.edgeNodPos - 22 * this.edgeNodVel;
@@ -1952,11 +2013,30 @@ export class MephistoCharacter3D {
       });
     }
 
-    this.grabHandsGroup.visible = showProps && this.edgeDock === 'none' && this.edgeBlend < 0.02 && this.poseBlend.grabbed > 0.02;
-    this.grabHandsGroup.scale.setScalar(this.poseBlend.grabbed);
+    // Cupping hands: they arrive a beat after the bird starts lifting, rise from below the desk and
+    // fade in, so they read as reaching up to hold it rather than sprouting out of its belly.
+    const handReveal = THREE.MathUtils.smoothstep(this.grabLiftCur, 0.18, 0.78);
+    const handsVisible =
+      showProps && this.edgeDock === 'none' && this.edgeBlend < 0.02 && handReveal > 0.004;
+    this.grabHandsGroup.visible = handsVisible;
+    if (handsVisible) {
+      for (const mat of this.grabHandMats) mat.opacity = handReveal;
+      const incoming = 1 - handReveal;
+      // Start well below the belly, slightly spread, fully transparent — then rise, close in and
+      // fade up. Hands should look like they reach up from off-screen to cup the bird.
+      this.grabHandsGroup.position.set(0, -0.06 - 0.70 * incoming, 0.11 + 0.05 * incoming);
+      const spread = 1 + 0.18 * incoming;
+      const body = 0.92 + 0.08 * handReveal;
+      this.grabHandsGroup.scale.set(spread * body, body, body);
+    }
 
     // Little gripping fists peek over the screen edge while edge-docked (KuroCat-style).
-    this.edgeFistsGroup.visible = showProps && this.edgeDock !== 'none' && this.edgeBlend > 0.02;
+    // Fade out on the peek blend rather than the dock flag, so they let go smoothly when pulled out.
+    // Privacy mode keeps them: perched on the edge the fists are the pose, and the bird no longer
+    // hides its eyes with its wings there (see updateWings), so nothing would replace them.
+    this.edgeFistsGroup.visible =
+      (showProps || this.edgeDock !== 'none') && this.edgeBlend > 0.02;
+    this.edgeFistsGroup.scale.setScalar(0.55 + 0.45 * this.edgeBlend);
 
     this.dizzyHaloGroup.visible = showProps && this.poseBlend.dizzy > 0.02;
     this.dizzyHaloGroup.scale.setScalar(this.poseBlend.dizzy);

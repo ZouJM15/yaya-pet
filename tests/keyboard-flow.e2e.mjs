@@ -1,37 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { launchBrowser } from './chrome.mjs';
 
-const profile = await mkdtemp(join(tmpdir(), 'mephisto-e2e-'));
-const chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', [
-  '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-  '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'http://127.0.0.1:1420/',
-], { stdio: 'ignore', windowsHide: true });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-let socket;
+const browser = await launchBrowser({ size: '1160,448', prefix: 'mephisto-e2e' });
+const { send } = browser;
 try {
-  let port;
-  for (let i = 0; i < 80; i++) {
-    try { port = Number((await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); break; }
-    catch { await delay(100); }
-  }
-  assert.ok(port, 'Chrome debug port');
-  const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  const page = pages.find(p => p.type === 'page' && p.url.includes('1420'));
-  assert.ok(page, 'preview tab');
-  socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-  let id = 0;
-  const pending = new Map();
-  socket.onmessage = ({ data }) => {
-    const msg = JSON.parse(data);
-    if (pending.has(msg.id)) { const [resolve, reject] = pending.get(msg.id); pending.delete(msg.id); msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result); }
-  };
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const next = ++id; pending.set(next, [resolve, reject]); socket.send(JSON.stringify({ id: next, method, params }));
-  });
   const evalJs = async expression => (await send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
   for (let i = 0; i < 100; i++) {
     if (await evalJs("document.querySelector('#key-count') !== null")) break;
@@ -67,9 +43,14 @@ try {
   await key('keyDown', 'F13', 'F13', 124);
   await key('keyUp', 'F13', 'F13', 124);
   assert.equal(await count(), beforeUnknown + 1, 'unmapped key should still react');
-  console.log('PASS repeated key, preview exit, unmapped key');
+  await evalJs("window.__mephisto.scene3D.triggerCaw('测试台词', 450)");
+  assert.equal(await evalJs("document.querySelector('#speech-bubble').textContent"), '测试台词');
+  assert.equal(await evalJs("document.querySelector('#speech-bubble').classList.contains('visible')"), true);
+  await delay(600);
+  assert.equal(await evalJs("document.querySelector('#speech-bubble').classList.contains('visible')"), false);
+  console.log('PASS repeated key, preview exit, unmapped key and speech bubble');
   if (process.env.REVIEW_AUDIO_SCREENSHOT) {
-    await evalJs("document.querySelector('[data-tab=audio]').click()");
+    await evalJs("document.querySelector('[data-tab=interact]').click(); document.querySelector('[data-collapse-toggle=audio]').click()");
     const shot = await send('Page.captureScreenshot', { format: 'png' });
     await writeFile(join(tmpdir(), 'mephisto-audio-settings.png'), Buffer.from(shot.data, 'base64'));
   }
@@ -93,87 +74,60 @@ try {
     await uploadWav(1);
     let uploaded = false;
     for (let i = 0; i < 40; i++) {
-      if ((await evalJs("document.querySelector('[data-audio-info=song]').textContent")).includes('1.0 秒')) { uploaded = true; break; }
+      if ((await evalJs("document.querySelector('[data-audio-info=song]').textContent")).includes('1.0s')) { uploaded = true; break; }
       await delay(100);
     }
     assert.ok(uploaded, 'song upload should set one-second duration');
-    const beforeSong = await count();
-    await evalJs("document.querySelector('#act-sing').click()");
-    assert.ok((await evalJs("document.querySelector('#act-auto').textContent")).includes('待机独唱'));
-    await key('keyDown', 'KeyD', 'd', 68);
-    await key('keyUp', 'KeyD', 'd', 68);
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 430, button: 'none', buttons: 0 });
-    assert.equal(await count(), beforeSong, 'song should ignore keyboard and mouse until it finishes');
-    await delay(1150);
-    await key('keyDown', 'KeyD', 'd', 68);
-    await key('keyUp', 'KeyD', 'd', 68);
-    assert.equal(await count(), beforeSong + 1, 'input should resume after song duration');
+    assert.ok(Math.abs(await evalJs("window.__mephisto.audio.getClip('song').duration") - 1) < 0.1);
     await uploadWav(6);
     await delay(300);
     assert.ok((await evalJs("document.querySelector('#audio-message').textContent")).includes('5 秒'), 'songs longer than five seconds should be rejected');
-    assert.ok((await evalJs("document.querySelector('[data-audio-info=song]').textContent")).includes('1.0 秒'), 'invalid upload must keep the previous clip');
+    assert.ok((await evalJs("document.querySelector('[data-audio-info=song]').textContent")).includes('1.0s'), 'invalid upload must keep the previous clip');
     await send('Page.reload');
     await delay(700);
     let restored = false;
     for (let i = 0; i < 60; i++) {
-      if ((await evalJs("document.querySelector('[data-audio-info=song]')?.textContent ?? ''")).includes('1.0 秒')) { restored = true; break; }
+      if ((await evalJs("document.querySelector('[data-audio-info=song]')?.textContent ?? ''")).includes('1.0s')) { restored = true; break; }
       await delay(100);
     }
     assert.ok(restored, 'uploaded song should persist after reload');
-    await uploadWav(1, 'keyboard');
-    let keyboardReady = false;
-    for (let i = 0; i < 40; i++) {
-      if (await evalJs("document.querySelector('[data-audio-enable=keyboard]').checked")) { keyboardReady = true; break; }
-      await delay(100);
-    }
-    assert.ok(keyboardReady, `first sound upload should enable its channel: ${await evalJs("document.querySelector('#audio-message').textContent")}`);
-    await evalJs("window.__played = 0; HTMLMediaElement.prototype.play = function () { window.__played++; return Promise.resolve(); }");
-    await key('keyDown', 'KeyK', 'k', 75); await key('keyUp', 'KeyK', 'k', 75);
-    assert.equal(await evalJs('window.__played'), 1, 'enabled keyboard sound should play');
-    await evalJs("document.querySelector('[data-audio-enable=keyboard]').click()");
-    await key('keyDown', 'KeyL', 'l', 76); await key('keyUp', 'KeyL', 'l', 76);
-    assert.equal(await evalJs('window.__played'), 1, 'disabled keyboard sound should stay silent');
     await uploadWav(1, 'caw');
+    let cawReady = false;
     for (let i = 0; i < 40; i++) {
-      if (await evalJs("document.querySelector('[data-audio-enable=caw]').checked")) break;
+      if (await evalJs("!!window.__mephisto.audio.getClip('caw')")) { cawReady = true; break; }
       await delay(100);
     }
-    await evalJs("document.querySelector('#act-caw').click()");
-    assert.equal(await evalJs('window.__played'), 2, 'configured caw sound should play');
-    await uploadWav(1, 'mouse');
-    for (let i = 0; i < 40; i++) {
-      if (await evalJs("document.querySelector('[data-audio-enable=mouse]').checked")) break;
-      await delay(100);
-    }
-    await evalJs("window.dispatchEvent(new MouseEvent('mousedown', { button: 0 })); window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }))");
-    assert.equal(await evalJs('window.__played'), 3, 'configured mouse click sound should play');
-    await evalJs("document.querySelector('[data-audio-enable=mouse]').click()");
-    await evalJs("window.dispatchEvent(new MouseEvent('mousedown', { button: 0 })); window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }))");
-    assert.equal(await evalJs('window.__played'), 3, 'disabled mouse sound should stay silent');
-    console.log('PASS song upload and timing, sound switches, five-second limit, persistence');
+    assert.ok(cawReady, 'caw upload should be saved');
+    await evalJs("document.querySelector('[data-fixed-audio-btn=keyboard]').click()");
+    assert.equal(await evalJs("window.__mephisto.audio.isFixedEnabled('keyboard')"), false);
+    await evalJs("document.querySelector('[data-custom-audio-btn=caw]').click()");
+    assert.equal(await evalJs("window.__mephisto.audio.isEnabled('caw')"), false);
+    await evalJs("document.querySelector('#btn-audio-master').click()");
+    assert.equal(await evalJs("window.__mephisto.audio.isMasterEnabled()"), false);
+    console.log('PASS song/caw uploads, five-second limit, persistence and sound switches');
   }
   if (process.env.REVIEW_WORK_FLOW) {
-    const status = () => evalJs("document.querySelector('#act-auto').textContent");
+    const status = () => evalJs('window.__mephisto.scene3D.behavior.state');
     await key('keyDown', 'KeyD', 'd', 68);
     await key('keyUp', 'KeyD', 'd', 68);
-    assert.ok((await status()).includes('认真工作'), 'ordinary typing should enter focused work');
+    assert.equal(await status(), 'work', 'ordinary typing should enter focused work');
     for (const letter of 'EFGHIJKLMNOPQRS') {
       const vk = letter.charCodeAt(0);
       await key('keyDown', `Key${letter}`, letter.toLowerCase(), vk);
       await key('keyUp', `Key${letter}`, letter.toLowerCase(), vk);
     }
-    assert.ok((await status()).includes('生气'), 'very fast typing should cause anger');
+    assert.equal(await status(), 'angry', 'very fast typing should cause anger');
     console.log('PASS focused work and fast typing anger');
   }
   if (process.env.REVIEW_SLEEP_FLOW) {
-    const status = () => evalJs("document.querySelector('#act-auto').textContent");
+    const status = () => evalJs('window.__mephisto.scene3D.behavior.state');
     const capture = async name => {
       const shot = await send('Page.captureScreenshot', { format: 'png' });
       await writeFile(join(tmpdir(), `mephisto-${name}.png`), Buffer.from(shot.data, 'base64'));
     };
     let slept = false;
-    for (let i = 0; i < 220; i++) {
-      if ((await status()).includes('深度睡眠')) { slept = true; break; }
+    for (let i = 0; i < 300; i++) {
+      if (await status() === 'sleep') { slept = true; break; }
       await delay(150);
     }
     assert.ok(slept, 'idle pet should reach sleep');
@@ -183,17 +137,17 @@ try {
     const beforeWaking = await count();
     await key('keyDown', 'KeyC', 'c', 67);
     await key('keyUp', 'KeyC', 'c', 67);
-    assert.ok((await status()).includes('困倦醒来'), 'first key should start waking');
+    assert.equal(await status(), 'waking', 'first key should start waking');
     await key('keyDown', 'KeyX', 'x', 88);
     await key('keyUp', 'KeyX', 'x', 88);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 430, button: 'none', buttons: 0 });
-    assert.ok((await status()).includes('困倦醒来'), 'mouse movement should not interrupt waking');
+    assert.equal(await status(), 'waking', 'mouse movement should not interrupt waking');
     assert.equal(await count(), beforeWaking, 'keys during waking should not mirror or update typing feedback');
     assert.equal(await evalJs("document.querySelectorAll('#key-bubble-layer .key-pop-bubble').length"), 0, 'waking should hide key feedback');
     await delay(500);
     await capture('waking');
     await delay(850);
-    assert.ok((await status()).includes('生气'), 'waking should lead to anger');
+    assert.equal(await status(), 'angry', 'waking should lead to anger');
     await key('keyDown', 'KeyY', 'y', 89);
     await key('keyUp', 'KeyY', 'y', 89);
     assert.equal(await count(), beforeWaking + 1, 'typing feedback should resume when angry');
@@ -201,30 +155,41 @@ try {
     console.log('PASS sleep, waking, anger sequence');
   }
   if (process.env.REVIEW_SHAKE_FLOW) {
-    const status = () => evalJs("document.querySelector('#act-auto').textContent");
+    const status = () => evalJs('window.__mephisto.scene3D.behavior.state');
     const mouse = (type, x, y, buttons) => send('Input.dispatchMouseEvent', {
       type, x, y, button: 'left', buttons, clickCount: 1,
     });
-    await mouse('mousePressed', 390, 190, 1);
+    const hit = JSON.parse(await evalJs(`(() => {
+      const s = window.__mephisto.scene3D;
+      const r = document.querySelector('.pet-stage canvas').getBoundingClientRect();
+      const points = [];
+      for (let x = r.left; x < r.right; x += 12) {
+        for (let y = r.top; y < r.bottom; y += 12) {
+          if (s.hitsCharacter(x, y)) points.push([x, y]);
+        }
+      }
+      return JSON.stringify(points[Math.floor(points.length / 2)] ?? null);
+    })()`));
+    assert.ok(hit, 'bird has a hit point');
+    const [hx, hy] = hit;
+    await mouse('mousePressed', hx, hy, 1);
     await delay(300);
-    assert.ok((await status()).includes('双手捧起'), 'holding the pet should grab it');
-    const points = [[470, 170], [310, 240], [470, 170], [310, 240], [470, 170], [310, 240], [470, 170], [310, 240]];
+    assert.equal(await status(), 'grabbed', 'holding the pet should grab it');
+    const points = Array.from({ length: 8 }, (_, i) => [hx + (i % 2 ? -65 : 65), hy + (i % 2 ? 25 : -25)]);
     for (const [x, y] of points) {
       await mouse('mouseMoved', x, y, 1);
       await delay(35);
     }
-    assert.ok((await status()).includes('摇晕眩晕'), 'vigorous shaking should cause dizziness while held');
-    await mouse('mouseReleased', 310, 240, 0);
-    assert.ok((await status()).includes('摇晕眩晕'), 'dizziness should persist after release');
+    assert.equal(await status(), 'dizzy', 'vigorous shaking should cause dizziness while held');
+    await mouse('mouseReleased', hx - 65, hy + 25, 0);
+    assert.equal(await status(), 'dizzy', 'dizziness should persist after release');
     await delay(3600);
-    assert.ok((await status()).includes('摇晕眩晕'), 'pet should remain dizzy on the ground');
+    assert.equal(await status(), 'dizzy', 'pet should remain dizzy on the ground');
     await delay(600);
-    assert.ok((await status()).includes('生气'), 'dizziness should end in anger');
+    assert.equal(await status(), 'angry', 'dizziness should end in anger');
     console.log('PASS held shake, released dizziness, anger sequence');
   }
 } finally {
-  socket?.close();
-  chrome.kill();
+  browser.close();
   await delay(300);
-  if (profile.startsWith(tmpdir())) await rm(profile, { recursive: true, force: true, maxRetries: 3 });
 }

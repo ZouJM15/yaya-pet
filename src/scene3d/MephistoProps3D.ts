@@ -274,7 +274,10 @@ export function createGrabHandsGroup(): THREE.Group {
   // fingertips continuous, including their shading when the camera turns.
   const resolution = 56;
   const halfSize = 0.43;
-  const center = new THREE.Vector3(0.52, 0.46, 0.24);
+  // Sit the palms a touch closer in and further forward than the raw torso radius: the fingers then
+  // rest on the belly (clearly in front of it) instead of straddling the silhouette, which is what
+  // made the hands look like they grew out of the bird.
+  const center = new THREE.Vector3(0.49, 0.44, 0.29);
   const surface = new MarchingCubes(resolution, palmMat);
   surface.isolation = 0;
   const step = 2 * halfSize / resolution;

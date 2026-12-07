@@ -549,7 +549,7 @@ export class KeyboardMouse3D {
     // 4. Sculpted rounded-bevel PBT keycaps + crisp flush medium-weight top legends!
     const gap = isMac ? 0.015 : 0.017;
     const capH = isMac ? 0.016 : this.layoutId === '108' ? 0.048
-      : this.layoutId === '98' ? 0.052 : 0.056;
+      : this.layoutId === '98' || this.layoutId === '87' ? 0.052 : 0.056;
     const originX = -innerW * 0.5;
     const originZ = -innerD * 0.5;
 
@@ -734,7 +734,7 @@ export class KeyboardMouse3D {
     // Start with KuroCat's station, then preserve clearance for this layout's
     // actual chassis width and the pointer's inward travel.
     const referenceX = this.layoutId === '108' ? -1.46
-      : this.layoutId === '98' ? -1.32 : -1.16;
+      : this.layoutId === '98' || this.layoutId === '87' ? -1.32 : -1.16;
     const yaw = this.keyboardPivot.rotation.y;
     const keyboardLeft = this.keyboardPivot.position.x
       - Math.abs(Math.cos(yaw)) * this.boardWidth * 0.5
@@ -745,7 +745,7 @@ export class KeyboardMouse3D {
     const mouseX = Math.min(referenceX, keyboardLeft - mouseHalfWidth - clearance - inwardTravel);
     this.mousePivot.position.set(mouseX, 0.015, this.keyboardPivot.position.z - 0.12);
     // Rotate the mouse toward the same user as the keyboard without changing sides.
-    this.mousePivot.rotation.y = facingMephisto ? -0.10 : Math.PI - 0.10;
+    this.mousePivot.rotation.y = facingMephisto ? Math.PI - 0.10 : -0.10;
 
     this.root.updateMatrixWorld(true);
   }

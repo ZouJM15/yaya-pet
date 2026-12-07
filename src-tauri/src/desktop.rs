@@ -1,6 +1,37 @@
 use tauri::{menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent}, AppHandle, Emitter, Manager};
 
 #[cfg(windows)]
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+#[cfg(windows)]
+use windows::Win32::Foundation::{POINT, RECT};
+
+#[cfg(windows)]
+static EDGE_DOCK_SIDE: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_edge_dock(side: &str) {
+    #[cfg(windows)]
+    {
+        let code = match side {
+            "left" => 1,
+            "right" => 2,
+            _ => 0,
+        };
+        EDGE_DOCK_SIDE.store(code, Ordering::Relaxed);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = side;
+    }
+}
+
+/// Set by the watcher when the user clicks outside the password field, cleared when they click
+/// back inside it (or when the field is no longer the focus). Shared with the global-input worker,
+/// which re-checks the detector on every keystroke and would otherwise re-arm the mask the moment
+/// the user typed anywhere after clicking away.
+#[cfg(windows)]
+pub static PASSWORD_RELEASED_BY_CLICK: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
 pub struct PasswordDetector {
     automation: Option<windows::Win32::UI::Accessibility::IUIAutomation>,
 }
@@ -17,7 +48,7 @@ impl PasswordDetector {
         Self { automation }
     }
 
-    /// Returns true when the currently focused control is a password field.
+    /// Returns the screen rect of the password field that currently holds the caret, if any.
     ///
     /// Detection is layered (mirroring KuroCat's `privacy.rs` strategy) because a
     /// single signal is unreliable across apps:
@@ -30,22 +61,48 @@ impl PasswordDetector {
     /// 4. Semantic field-name matching ("密码"/"password"/"pin"/…) — catches
     ///    JS-masked `<input type="text">` login boxes.
     ///
+    /// The rect is returned, not just a bool, because the watcher also uses it to answer the
+    /// question the user actually asks: "I clicked somewhere else, why is the bird still hiding?"
+    /// A click outside this rect releases the mask even when the browser keeps reporting the old
+    /// input as focused (Chromium does not always move the UIA focus when you click page whitespace).
+    ///
     /// We only inspect flags/labels — never the control's text or value.
-    pub fn focused(&self) -> bool {
-        // Fast, zero-IPC Win32 ES_PASSWORD check first.
-        if self.win32_es_password_focused() {
-            return true;
+    pub fn focused(&self) -> Option<RECT> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+
+        // The pet and its settings contain no desktop password fields. Skip their
+        // WebView2 accessibility tree, which can report stale focus during a toggle.
+        let foreground = unsafe { GetForegroundWindow() };
+        if foreground.0.is_null() {
+            return None;
+        }
+        let mut foreground_pid = 0;
+        unsafe { GetWindowThreadProcessId(foreground, Some(&mut foreground_pid)); }
+        if foreground_pid == std::process::id() {
+            return None;
         }
 
-        let Some(automation) = &self.automation else { return false; };
+        // Fast, zero-IPC Win32 ES_PASSWORD check first.
+        if let Some(rect) = self.win32_es_password_focused() {
+            return Some(rect);
+        }
+
+        let Some(automation) = &self.automation else { return None; };
         let element = match unsafe { automation.GetFocusedElement() } {
             Ok(el) => el,
-            Err(_) => return false,
+            Err(_) => return None,
         };
+
+        // UIA can take time to answer. Discard results from a window that lost focus.
+        if unsafe { GetForegroundWindow() } != foreground {
+            return None;
+        }
 
         // Inspect the focused element directly.
         if self.element_is_password(automation, &element) {
-            return true;
+            return Some(Self::element_rect(&element));
         }
 
         // If the focused node is an outer container (browser render area), the
@@ -59,20 +116,20 @@ impl PasswordDetector {
                 || ct == windows::Win32::UI::Accessibility::UIA_WindowControlTypeId
         );
         if !is_container {
-            return false;
+            return None;
         }
 
-        // Descend the subtree looking for any password descendant.
-        self.descendant_is_password(automation, &element)
+        // Descend the subtree looking for the password field that owns the caret.
+        self.descendant_password_rect(automation, &element)
     }
 
     /// Zero-IPC Win32 `ES_PASSWORD` style-bit check on the focused control.
     /// This is what reliably catches the native Windows sign-in PIN box and
     /// classic Win32 password dialogs without any UIA cross-process call.
-    fn win32_es_password_focused(&self) -> bool {
+    fn win32_es_password_focused(&self) -> Option<RECT> {
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, GetClassNameW,
-            GetWindowLongPtrW, GUITHREADINFO, GWL_STYLE,
+            GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, GetWindowThreadProcessId,
+            GetClassNameW, GetWindowLongPtrW, GUITHREADINFO, GWL_STYLE,
         };
 
         const ES_MULTILINE: isize = 0x0004;
@@ -81,21 +138,21 @@ impl PasswordDetector {
         unsafe {
             let fg = GetForegroundWindow();
             if fg.0.is_null() {
-                return false;
+                return None;
             }
             let mut pid: u32 = 0;
             let tid = GetWindowThreadProcessId(fg, Some(&mut pid));
             if tid == 0 {
-                return false;
+                return None;
             }
             let mut info: GUITHREADINFO = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
             if GetGUIThreadInfo(tid, &mut info).is_err() {
-                return false;
+                return None;
             }
             let hwnd_focus = info.hwndFocus;
             if hwnd_focus.0.is_null() {
-                return false;
+                return None;
             }
 
             // Only trust ES_PASSWORD on classic Edit/RichEdit classes; on other
@@ -103,16 +160,51 @@ impl PasswordDetector {
             let mut cls_buf = [0u16; 64];
             let cls_len = GetClassNameW(hwnd_focus, &mut cls_buf);
             if cls_len <= 0 {
-                return false;
+                return None;
             }
             let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]).to_ascii_lowercase();
             let is_edit_class = cls == "edit" || cls.starts_with("richedit");
             if !is_edit_class {
-                return false;
+                return None;
             }
 
             let style = GetWindowLongPtrW(hwnd_focus, GWL_STYLE);
-            (style & ES_MULTILINE) == 0 && (style & ES_PASSWORD) != 0
+            if (style & ES_MULTILINE) != 0 || (style & ES_PASSWORD) == 0 {
+                return None;
+            }
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd_focus, &mut rect).is_err() {
+                return Some(RECT::default());
+            }
+            Some(rect)
+        }
+    }
+
+    /// Screen rect of a UIA element. A zeroed rect means the provider did not report one.
+    fn element_rect(element: &windows::Win32::UI::Accessibility::IUIAutomationElement) -> RECT {
+        unsafe { element.CurrentBoundingRectangle().unwrap_or_default() }
+    }
+
+    /// Was the left mouse button pressed since the previous call? Returns the click position.
+    ///
+    /// Polled rather than hooked: the watcher already wakes every 20ms for this, and a low-level
+    /// mouse hook would need a message loop on this thread (and can be blocked by games/secure
+    /// desktops, which is exactly when a stuck mask would be worst).
+    pub fn poll_left_click(sticky: &mut bool) -> Option<POINT> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        use windows::Win32::UI::WindowsAndMessaging::GetPhysicalCursorPos;
+        unsafe {
+            let down = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0;
+            let rising = down && !*sticky;
+            *sticky = down;
+            if !rising {
+                return None;
+            }
+            let mut pt = POINT::default();
+            if GetPhysicalCursorPos(&mut pt).is_err() {
+                return None;
+            }
+            Some(pt)
         }
     }
 
@@ -157,7 +249,16 @@ impl PasswordDetector {
 
             // 3. Semantic fallback: single-line editable inputs whose own label /
             //    name marks them as a password field (JS-masked text inputs).
-            if is_input {
+            //
+            //    This is name matching, so it must never fire on a *container* that merely
+            //    mentions "password" in its label — a login panel or a Custom wrapper around the
+            //    form would otherwise hold the mask up no matter where the user clicks next. Only
+            //    something that can actually receive keyboard focus is allowed through.
+            let focusable = element
+                .CurrentIsKeyboardFocusable()
+                .map(|b| b.as_bool())
+                .unwrap_or(false);
+            if is_input && focusable {
                 let mut candidates: Vec<String> = Vec::with_capacity(5);
                 if let Ok(s) = element.CurrentName() {
                     candidates.push(s.to_string());
@@ -188,34 +289,71 @@ impl PasswordDetector {
         false
     }
 
-    /// Search the focused container's descendants for any password field.
-    fn descendant_is_password(
+    /// Search the focused container for the password field that actually owns the caret.
+    ///
+    /// Chromium reports the whole `Document` as the focused element, so the real input has to be
+    /// found below it. Scanning for *any* password field was the old behaviour and it left the bird
+    /// covering its eyes forever: once a page contained a password field, the scan kept returning
+    /// true even after the user clicked somewhere else (the input is still in the DOM).
+    ///
+    /// A later attempt used `FindFirst(Descendants, HasKeyboardFocus == true)` and then asked
+    /// whether the result was a password field. That still failed in browsers: Chromium does not
+    /// answer bulk property *conditions* for `HasKeyboardFocus` reliably, so the `FindFirst` came
+    /// back empty and the code fell through to the broad "a password field exists somewhere" scan —
+    /// the exact bug it was meant to fix.
+    ///
+    /// So: collect the password fields below the container (a page has zero or a handful) and ask
+    /// each one *directly* whether it holds keyboard focus. Reading the live property off a known
+    /// element works where evaluating it inside a condition does not.
+    fn descendant_password_rect(
         &self,
         automation: &windows::Win32::UI::Accessibility::IUIAutomation,
         element: &windows::Win32::UI::Accessibility::IUIAutomationElement,
-    ) -> bool {
+    ) -> Option<RECT> {
         use windows::Win32::UI::Accessibility::{
             TreeScope_Descendants, UIA_IsPasswordPropertyId,
         };
 
-        // Build a condition: IsPassword == true.
-        let Ok(condition) = (unsafe {
-            use windows::Win32::System::Variant::{VARIANT, VT_BOOL};
-            let mut v = VARIANT::default();
-            let v00: &mut windows::Win32::System::Variant::VARIANT_0_0 =
-                &mut *v.Anonymous.Anonymous;
-            v00.vt = VT_BOOL;
-            std::ptr::write(&mut v00.Anonymous.boolVal, windows::Win32::Foundation::VARIANT_TRUE);
-            automation.CreatePropertyCondition(UIA_IsPasswordPropertyId, &v)
-        }) else {
-            return false;
-        };
+        let condition = bool_property_condition(automation, UIA_IsPasswordPropertyId)?;
+        let found = (unsafe { element.FindAll(TreeScope_Descendants, &condition) }).ok()?;
+        let len = unsafe { found.Length() }.ok()?;
+        if len == 0 {
+            return None;
+        }
 
-        let Ok(found) = (unsafe { element.FindAll(TreeScope_Descendants, &condition) }) else {
-            return false;
-        };
-        let Ok(len) = (unsafe { found.Length() }) else { return false; };
-        len > 0
+        for i in 0..len.min(8) {
+            let Ok(field) = (unsafe { found.GetElement(i) }) else { continue };
+            let has_caret = unsafe { field.CurrentHasKeyboardFocus() }
+                .map(|focused| focused.as_bool())
+                .unwrap_or(false);
+            if has_caret {
+                return Some(Self::element_rect(&field));
+            }
+        }
+
+        // No field holds the caret -> not a password context. Deliberately the *negative* answer
+        // even when the property could not be read at all: a missed mask is cosmetic, a mask that
+        // never lifts is a trap. Native Win32 dialogs are already covered by `ES_PASSWORD`.
+        None
+    }
+}
+
+
+#[cfg(windows)]
+fn bool_property_condition(
+    automation: &windows::Win32::UI::Accessibility::IUIAutomation,
+    property: windows::Win32::UI::Accessibility::UIA_PROPERTY_ID,
+) -> Option<windows::Win32::UI::Accessibility::IUIAutomationCondition> {
+    use windows::Win32::System::Variant::{VARIANT, VT_BOOL};
+    unsafe {
+        let mut value = VARIANT::default();
+        let inner: &mut windows::Win32::System::Variant::VARIANT_0_0 = &mut value.Anonymous.Anonymous;
+        inner.vt = VT_BOOL;
+        std::ptr::write(
+            &mut inner.Anonymous.boolVal,
+            windows::Win32::Foundation::VARIANT_TRUE,
+        );
+        automation.CreatePropertyCondition(property, &value).ok()
     }
 }
 
@@ -290,15 +428,19 @@ pub struct PasswordDetector;
 #[cfg(not(windows))]
 impl PasswordDetector {
     pub fn new() -> Self { Self }
-    pub fn focused(&self) -> bool { false }
+}
+
+#[cfg(not(windows))]
+pub fn password_mask_active(_: &PasswordDetector) -> bool {
+    false
 }
 
 pub fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_skip_taskbar(true);
         let _ = window.set_ignore_cursor_events(false);
         let _ = window.unminimize();
         let _ = window.show();
-        let _ = window.set_focus();
         let _ = app.emit("desktop-visibility", true);
     }
 }
@@ -308,10 +450,16 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let visibility_item = MenuItem::with_id(app, "toggle_visibility", if is_visible { "隐藏鸦鸦" } else { "显示鸦鸦" }, true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "打开设置", true, None::<&str>)?;
     let reset = MenuItem::with_id(app, "reset", "找回屏幕中央", true, None::<&str>)?;
+    let logs = MenuItem::with_id(app, "logs", "打开诊断日志", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&visibility_item, &settings, &reset, &quit])?;
+    let menu = Menu::with_items(app, &[&visibility_item, &settings, &reset, &logs, &quit])?;
 
-    let icon = tauri::include_image!("./icons/32x32.png");
+    for label in ["main", "settings"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.set_skip_taskbar(true);
+        }
+    }
+    let icon = tauri::include_image!("./icons/tray-icon.png");
     let visibility_for_menu = visibility_item.clone();
     let visibility_for_tray = visibility_item.clone();
     TrayIconBuilder::with_id("yaya")
@@ -342,6 +490,9 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 let _ = app.emit("desktop-action", "reset");
                 if let Some(w) = app.get_webview_window("main") { let _ = w.center(); }
             },
+            "logs" => {
+                let _ = crate::logger::open_log_folder();
+            },
             "quit" => app.exit(0),
             _ => {},
         })
@@ -355,6 +506,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .build(app)?;
 
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_focusable(false);
         let visibility_for_window = visibility_item.clone();
         // There is no taskbar button any more, so a close request (Alt+F4) must not kill the
         // process with no way back: hide to the tray and let "退出" be the only exit.
@@ -383,7 +535,25 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     start_password_watcher(app.handle().clone());
+    start_hit_test_loop(app.handle().clone());
     Ok(())
+}
+
+/// Should the bird be hiding its eyes right now? Single entry point for both the watcher thread and
+/// the global-input worker, so a click-away decision is never undone by the next keystroke check.
+#[cfg(windows)]
+pub fn password_mask_active(detector: &PasswordDetector) -> bool {
+    detector.focused().is_some() && !PASSWORD_RELEASED_BY_CLICK.load(Ordering::Relaxed)
+}
+
+/// Is `pt` inside `rect`? An empty/absent rect is treated as "yes", so a provider that cannot
+/// report geometry never releases a mask the user is legitimately typing into.
+#[cfg(windows)]
+fn rect_contains(rect: RECT, pt: POINT) -> bool {
+    if rect.right - rect.left < 4 || rect.bottom - rect.top < 4 {
+        return true;
+    }
+    pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom
 }
 
 #[cfg(windows)]
@@ -391,17 +561,116 @@ fn start_password_watcher(app: AppHandle) {
     std::thread::spawn(move || {
         let detector = PasswordDetector::new();
         let mut previous = false;
+        // The mask stays down from the moment the user clicks outside the field until they click
+        // back into it, even if the browser keeps reporting the old input as focused — Chromium
+        // does not always move the UIA focus when you click page whitespace. The flag is global
+        // because the keystroke path re-checks the detector and must see the same decision.
+        PASSWORD_RELEASED_BY_CLICK.store(false, Ordering::Relaxed);
+        let mut left_down = false;
         loop {
+            // Sample the mouse a few times per UIA poll so an ordinary click is never missed
+            // (a real click lasts ~80-150ms, a single 100ms poll can step right over it).
+            let mut clicked: Option<POINT> = None;
+            for _ in 0..5 {
+                if let Some(pt) = PasswordDetector::poll_left_click(&mut left_down) {
+                    clicked = Some(pt);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+
             // Only inspect the password flag. Never request the control's text or value.
-            let password = detector.focused();
+            let hit = detector.focused();
+            let mut password = hit.is_some();
+
+            if let Some(rect) = hit {
+                if let Some(pt) = clicked {
+                    PASSWORD_RELEASED_BY_CLICK.store(
+                        !rect_contains(rect, pt),
+                        Ordering::Relaxed,
+                    );
+                }
+                if PASSWORD_RELEASED_BY_CLICK.load(Ordering::Relaxed) {
+                    password = false;
+                }
+            } else {
+                PASSWORD_RELEASED_BY_CLICK.store(false, Ordering::Relaxed);
+            }
+
             if password != previous {
                 previous = password;
+                #[cfg(debug_assertions)]
+                eprintln!("[privacy] password focus -> {password}");
                 let _ = app.emit("privacy-mode", password);
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
         }
     });
 }
 
 #[cfg(not(windows))]
 fn start_password_watcher(_: AppHandle) {}
+
+#[cfg(windows)]
+fn start_hit_test_loop(app: AppHandle) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetPhysicalCursorPos, GetWindowRect, IsWindowVisible,
+    };
+
+    std::thread::spawn(move || {
+        let mut last_ignore: Option<bool> = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let Some(window) = app.get_webview_window("main") else {
+                continue;
+            };
+            let Ok(raw_hwnd) = window.hwnd() else {
+                continue;
+            };
+            let hwnd = HWND(raw_hwnd.0);
+            if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                continue;
+            }
+            let mut rc = RECT::default();
+            if unsafe { GetWindowRect(hwnd, &mut rc) }.is_err() {
+                continue;
+            }
+            let w = (rc.right - rc.left).max(1) as f64;
+            let h = (rc.bottom - rc.top).max(1) as f64;
+            let mut pt = POINT::default();
+            if unsafe { GetPhysicalCursorPos(&mut pt) }.is_err() {
+                continue;
+            }
+
+            let lbtn_down = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+            let rx = (pt.x - rc.left) as f64 / w;
+            let ry = (pt.y - rc.top) as f64 / h;
+
+            let over_interactive = match EDGE_DOCK_SIDE.load(Ordering::Relaxed) {
+                // Left edge-dock: only the peeking bird on the left edge is clickable.
+                1 => (0.0..=0.42).contains(&rx) && (0.14..=0.88).contains(&ry),
+                // Right edge-dock: only the peeking bird on the right edge is clickable.
+                2 => (0.58..=1.0).contains(&rx) && (0.14..=0.88).contains(&ry),
+                // Normal stance: head/body ellipse + bottom keyboard/mouse band + gear button.
+                _ => {
+                    let dx = (rx - 0.50) / 0.24;
+                    let dy = (ry - 0.50) / 0.28;
+                    let over_bird = dx * dx + dy * dy <= 1.0;
+                    let over_desk = (0.04..=0.96).contains(&rx) && (0.72..=0.96).contains(&ry);
+                    let over_gear = (0.70..=0.88).contains(&rx) && (0.18..=0.34).contains(&ry);
+                    over_bird || over_desk || over_gear
+                }
+            };
+            let ignore = !over_interactive && !(lbtn_down && last_ignore == Some(false));
+
+            if last_ignore != Some(ignore) {
+                if window.set_ignore_cursor_events(ignore).is_ok() {
+                    last_ignore = Some(ignore);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn start_hit_test_loop(_: AppHandle) {}

@@ -1,0 +1,50 @@
+name: Release macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/release-v*']
+
+concurrency:
+  group: macos-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: npm ci
+      - run: npm test
+      - name: Build Universal macOS .app and .dmg
+        run: |
+          version=$(node -p "require('./package.json').version")
+          npm run tauri -- build --target universal-apple-darwin --bundles app
+          app_path="src-tauri/target/universal-apple-darwin/release/bundle/macos/鸦鸦桌宠.app"
+          test -d "$app_path"
+          codesign --force --deep --sign - "$app_path"
+          mkdir -p dmg_staging
+          cp -R "$app_path" dmg_staging/
+          ln -s /Applications dmg_staging/Applications
+          dmg_name="yaya-pet-v${version}-macos-universal.dmg"
+          hdiutil create -volname "鸦鸦桌宠" -srcfolder dmg_staging -ov -format UDZO "$dmg_name"
+          shasum -a 256 "$dmg_name" > SHA256SUMS-macos.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yaya-macos-universal
+          path: |
+            yaya-pet-v*-macos-universal.dmg
+            SHA256SUMS-macos.txt
+          if-no-files-found: error

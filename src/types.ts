@@ -1,16 +1,3 @@
-export type MephistoMood =
-  | 'normal'
-  | 'privacy'
-  | 'angry'
-  | 'bored'
-  | 'sleep'
-  | 'thinking'
-  | 'proud'
-  | 'elegant'
-  | 'alert'
-  | 'reject'
-  | 'dizzy';
-
 export type DeskTheme = 'obsidian' | 'wood';
 
 export type KeyboardOrientation = 'viewer' | 'mephisto';
@@ -60,7 +47,7 @@ export type BehaviorState3D =
 
 export type CanvasTheme = 'light' | 'dark';
 
-export type KeyboardLayoutId = '65' | '98' | '108' | 'macbook';
+export type KeyboardLayoutId = '65' | '87' | '98' | '108' | 'macbook';
 
 export type KeycapThemeId = 'retro' | 'ruby' | 'sylus' | 'obsidian';
 export type KeyboardColorMode = 'follow' | 'custom';
@@ -108,11 +95,4 @@ export interface MouseClickPayload {
 
 export interface MouseWheelPayload {
   deltaY: number;
-}
-
-export interface McpCommandPayload {
-  action: 'set_mood' | 'speak' | 'play_action';
-  mood?: MephistoMood;
-  text?: string;
-  durationMs?: number;
 }

@@ -447,6 +447,23 @@ function build108Layout(): KeyboardLayoutSpec {
   };
 }
 
+function build87Layout(): KeyboardLayoutSpec {
+  // A standard tenkeyless board keeps the 108-key alphanumeric, function,
+  // navigation and arrow blocks, but omits the numpad and four extra media keys.
+  const fullSize = build108Layout();
+  const keys = fullSize.keys.filter(({ code }) =>
+    code !== 'NumLock' && !code.startsWith('Numpad') &&
+    !['AudioVolumeMute', 'AudioVolumeDown', 'AudioVolumeUp', 'Calc'].includes(code));
+  return {
+    id: '87',
+    name: '87 键 TKL',
+    keys,
+    totalUnitsW: Math.max(...keys.map(({ u, w }) => u + w)),
+    totalUnitsH: fullSize.totalUnitsH,
+    unitSize: 0.140,
+  };
+}
+
 function buildMacBookLayout(): KeyboardLayoutSpec {
   const rows: RowEntry[][] = [
     [
@@ -527,13 +544,13 @@ function buildMacBookLayout(): KeyboardLayoutSpec {
       { code: 'ShiftRight', label: '⇧', w: 2.25, accent: 'mod' },
     ],
     [
-      { code: 'ControlLeft', label: 'fn', w: 1, accent: 'mod' },
-      { code: 'MetaLeft', label: '⌃', w: 1, accent: 'mod' },
+      { code: 'Function', label: 'fn', w: 1, accent: 'mod' },
+      { code: 'ControlLeft', label: '⌃', w: 1, accent: 'mod' },
       { code: 'AltLeft', label: '⌥', w: 1, accent: 'mod' },
-      { code: 'CommandLeft', label: '⌘', w: 1.25, accent: 'mod' },
+      { code: 'MetaLeft', label: '⌘', w: 1.25, accent: 'mod' },
       { code: 'Space', label: '', w: 5.0, accent: 'space' },
-      { code: 'AltRight', label: '⌘', w: 1.25, accent: 'mod' },
-      { code: 'ControlRight', label: '⌥', w: 1, accent: 'mod' },
+      { code: 'MetaRight', label: '⌘', w: 1.25, accent: 'mod' },
+      { code: 'AltRight', label: '⌥', w: 1, accent: 'mod' },
       { code: 'ArrowLeft', label: '←', w: 1, accent: 'mod' },
       { code: 'ArrowDown', label: '↕', w: 1, accent: 'mod' },
       { code: 'ArrowRight', label: '→', w: 1, accent: 'mod' },
@@ -552,6 +569,7 @@ function buildMacBookLayout(): KeyboardLayoutSpec {
 
 export const KEYBOARD_LAYOUTS: Record<KeyboardLayoutId, KeyboardLayoutSpec> = {
   '65': build65Layout(),
+  '87': build87Layout(),
   '98': build98Layout(),
   '108': build108Layout(),
   macbook: buildMacBookLayout(),
@@ -581,6 +599,8 @@ export function normalizeKeyCode3D(raw: string): string {
     RightBracket: 'BracketRight',
     SemiColon: 'Semicolon',
     BackSlash: 'Backslash',
+    IntlBackslash: 'Backslash',
+    Dot: 'Period',
   };
   if (map[raw]) return map[raw];
   if (raw.startsWith('Num') && raw.length === 4) {
@@ -612,6 +632,8 @@ export function formatKeyBubbleLabel(code: string): string {
     AltLeft: 'ALT',
     AltRight: 'ALT',
     MetaLeft: 'WIN',
+    MetaRight: 'WIN',
+    Function: 'FN',
     ArrowUp: '↑',
     ArrowDown: '↓',
     ArrowLeft: '←',

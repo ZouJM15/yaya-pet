@@ -133,19 +133,13 @@ pub unsafe fn convert(
         _ => None,
     };
     if let Some(event_type) = option_type {
-        let name = match event_type {
-            EventType::KeyPress(_) => {
-                let code =
-                    cg_event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u32;
-                let flags = cg_event.get_flags();
-                keyboard_state.create_string_for_key(code, flags)
-            }
-            _ => None,
-        };
+        // Avoid calling TISCopyCurrentKeyboardInputSource / UCKeyTranslate off the main thread,
+        // which triggers a Carbon assertion crash on modern macOS.
+        let _ = keyboard_state;
         return Some(Event {
             event_type,
             time: SystemTime::now(),
-            name,
+            name: None,
         });
     }
     None
