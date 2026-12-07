@@ -168,9 +168,15 @@ pub fn start(sender: Sender<(EventType, bool)>) {
             super::logger::log("INFO", "macOS HID keyboard fallback opened");
             CFRunLoopRun();
         } else {
+            const NOT_PERMITTED: i32 = 0xe000_02e2_u32 as i32;
+            let detail = if status == NOT_PERMITTED {
+                " (kIOReturnNotPermitted: macOS denied access)"
+            } else {
+                ""
+            };
             super::logger::log(
                 "WARN",
-                &format!("macOS HID keyboard fallback failed to open: {status:#x}"),
+                &format!("macOS HID keyboard fallback failed to open: {status:#x}{detail}"),
             );
         }
         IOHIDManagerRegisterInputValueCallback(manager, None, std::ptr::null_mut());

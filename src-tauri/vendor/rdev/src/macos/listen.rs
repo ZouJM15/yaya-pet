@@ -10,8 +10,10 @@ static mut GLOBAL_CALLBACK: Option<Box<dyn FnMut(Event)>> = None;
 const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
 const TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 
-#[link(name = "Cocoa", kind = "framework")]
-extern "C" {}
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+}
 
 unsafe extern "C" fn raw_callback(
     _proxy: CGEventTapProxy,
@@ -50,11 +52,20 @@ where
         let _pool = NSAutoreleasePool::new(nil);
         let mut tap: CFMachPortRef = std::ptr::null();
         let context = (&mut tap as *mut CFMachPortRef).cast();
-        for location in [CGEventTapLocation::Session, CGEventTapLocation::HID] {
+        let trusted = AXIsProcessTrusted();
+        // An AX-authorized pass-through tap can receive keyboard events even when a
+        // listen-only tap opens successfully but only delivers mouse events.
+        let attempts = [
+            (CGEventTapLocation::HID, CGEventTapOption::Default),
+            (CGEventTapLocation::Session, CGEventTapOption::Default),
+            (CGEventTapLocation::Session, CGEventTapOption::ListenOnly),
+            (CGEventTapLocation::HID, CGEventTapOption::ListenOnly),
+        ];
+        for (location, option) in attempts.into_iter().skip(if trusted { 0 } else { 2 }) {
             tap = CGEventTapCreate(
                 location,
                 kCGHeadInsertEventTap,
-                CGEventTapOption::ListenOnly,
+                option,
                 kCGEventMaskForAllEvents,
                 raw_callback,
                 context,

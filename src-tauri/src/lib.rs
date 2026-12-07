@@ -358,7 +358,10 @@ fn start_global_input_listener(app: AppHandle) {
     thread::spawn(move || {
         let (sender, receiver) = std::sync::mpsc::channel::<(EventType, bool)>();
         #[cfg(target_os = "macos")]
-        macos_hid::start(sender.clone());
+        {
+            desktop::log_macos_input_permissions();
+            macos_hid::start(sender.clone());
+        }
         #[cfg(target_os = "macos")]
         {
             let cursor_sender = sender.clone();
@@ -429,15 +432,15 @@ fn start_global_input_listener(app: AppHandle) {
                 _ => None,
             };
             if let Some((key, pressed)) = key_event {
-                if desktop::macos_password_active() {
-                    recent_keys.clear();
-                    continue;
-                }
                 let source = usize::from(from_tap);
                 if !logged_key_sources[source] && !matches!(key, Key::Unknown(_)) {
                     logged_key_sources[source] = true;
                     let channel = if from_tap { "CGEventTap" } else { "IOHIDManager" };
                     logger::log("INFO", &format!("macOS {channel} delivered its first keyboard event"));
+                }
+                if desktop::macos_password_active() {
+                    recent_keys.clear();
+                    continue;
                 }
                 let duplicate = recent_keys.get(&key).is_some_and(|&(previous_pressed, previous_source, at)| {
                     previous_pressed == pressed && previous_source != from_tap &&

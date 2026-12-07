@@ -685,6 +685,23 @@ mod macos_password {
         PASSWORD_FOCUSED.load(Ordering::Relaxed) || unsafe { IsSecureEventInputEnabled() != 0 }
     }
 
+    pub(super) fn log_input_permissions() {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGPreflightListenEventAccess() -> bool;
+        }
+
+        let accessibility = if unsafe { AXIsProcessTrusted() } { "granted" } else { "denied" };
+        let input_monitoring = if objc2::available!(macos = 10.15) {
+            if unsafe { CGPreflightListenEventAccess() } { "granted" } else { "denied" }
+        } else {
+            "unavailable"
+        };
+        crate::logger::log("INFO", &format!(
+            "macOS input permissions: Accessibility={accessibility}, Input Monitoring={input_monitoring}"
+        ));
+    }
+
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
         fn AXIsProcessTrusted() -> bool;
@@ -766,6 +783,11 @@ mod macos_password {
                 });
                 PASSWORD_FOCUSED.store(active, Ordering::Relaxed);
                 if active != previous && app.emit("privacy-mode", active).is_ok() {
+                    crate::logger::log("INFO", if active {
+                        "macOS password guard enabled"
+                    } else {
+                        "macOS password guard cleared"
+                    });
                     previous = active;
                 }
             }
@@ -776,6 +798,11 @@ mod macos_password {
 #[cfg(target_os = "macos")]
 pub(crate) fn macos_password_active() -> bool {
     macos_password::active()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn log_macos_input_permissions() {
+    macos_password::log_input_permissions();
 }
 
 #[cfg(target_os = "macos")]
