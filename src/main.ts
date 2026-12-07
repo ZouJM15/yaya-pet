@@ -121,6 +121,8 @@ function clamp(v: number, min: number, max: number): number {
 
 class MephistoApp {
   private readonly isTauri = '__TAURI_INTERNALS__' in window;
+  private readonly rustOwnsHitTest = this.isTauri && navigator.userAgent.includes('Windows');
+  private readonly isMacDesktop = this.isTauri && navigator.userAgent.includes('Macintosh');
 
   private appearance: CharacterAppearance = { ...PRESET_APPEARANCES['mephisto-dark'] };
   private pupilRoundness = 1.0;
@@ -140,6 +142,7 @@ class MephistoApp {
   private alwaysOnTop = true;
   private yieldFullscreen = false;
   private appliedAlwaysOnTop: boolean | null = null;
+  private appliedMacFullscreenYield: boolean | null = null;
   private checkingFullscreen = false;
   private previewBehavior: BehaviorState3D = 'idle';
   private prevBehaviorState: BehaviorState3D = 'idle';
@@ -662,6 +665,49 @@ class MephistoApp {
     }
   }
 
+  private updateDragEdgePreview(
+    mon: { left: number; top: number; right: number; bottom: number } | undefined,
+    screenX: number, screenY: number, nextWinX: number, nextStageY: number,
+  ): void {
+    if (mon && !this.settingsOpen && this.edgeDock === 'none') {
+      const hasLeftNeighbor = this.dragMonitors.some((m) =>
+        Math.abs(m.right - mon.left) < 40 && screenY >= m.top && screenY <= m.bottom
+      );
+      const hasRightNeighbor = this.dragMonitors.some((m) =>
+        Math.abs(m.left - mon.right) < 40 && screenY >= m.top && screenY <= m.bottom
+      );
+      // Live KuroCat-style Edge-Peek preview while dragging; snaps cleanly on release instead of hijacking mid-drag.
+      let nextPreview: EdgeDockSide = 'none';
+      if (this.isMacDesktop) {
+        const leftPush = mon.left - nextWinX;
+        const rightPush = nextWinX + this.petWidth - mon.right;
+        const corner = Math.min(screenX - mon.left, mon.right - screenX) < 120 &&
+          Math.min(screenY - mon.top, mon.bottom - screenY) < 120;
+        const deepPush = this.petWidth * 0.24;
+        const mildPush = this.petWidth * 0.08;
+        if (!corner && !hasLeftNeighbor &&
+            (leftPush >= deepPush || (screenX <= mon.left + 8 && leftPush >= mildPush))) {
+          nextPreview = 'left';
+        } else if (!corner && !hasRightNeighbor &&
+            (rightPush >= deepPush || (screenX >= mon.right - 8 && rightPush >= mildPush))) {
+          nextPreview = 'right';
+        }
+      } else if (!hasLeftNeighbor && (nextWinX + 125 <= mon.left + 40 || screenX <= mon.left + 40)) {
+        nextPreview = 'left';
+      } else if (!hasRightNeighbor && (nextWinX + this.petWidth - 125 >= mon.right - 40 || screenX >= mon.right - 40)) {
+        nextPreview = 'right';
+      }
+      this.edgeDockPreview = nextPreview;
+      this.edgeDockPreviewY = nextStageY;
+      this.edgeDockPreviewMon = nextPreview !== 'none' ? mon : null;
+      this.scene3D.setEdgeDockPreview(nextPreview);
+    } else if (this.edgeDockPreview !== 'none') {
+      this.edgeDockPreview = 'none';
+      this.edgeDockPreviewMon = null;
+      this.scene3D.setEdgeDockPreview('none');
+    }
+  }
+
   private moveWindowFromLocalPointer(event: PointerEvent): void {
     if (!this.tauriWin || this.dragMode === 'none' || !this.isLeftMouseHeld || (event.buttons & 1) === 0) return;
     // Global hooks can be unavailable in another process. Pointer capture still gives the
@@ -682,6 +728,7 @@ class MephistoApp {
     }
     const nextWinX = screenX + this.dragOffsetX;
     const nextStageY = screenY + this.dragOffsetY;
+    this.updateDragEdgePreview(mon, screenX, screenY, nextWinX, nextStageY);
     const stageY = mon ? this.clampPetWindowY(nextStageY, mon.top, mon.bottom) : nextStageY;
     const windowY = mon ? clamp(stageY, mon.top, mon.bottom - this.desktopHeight) : stageY - this.settingsStageOffsetY;
     this.settingsStageOffsetY = stageY - windowY;
@@ -692,10 +739,18 @@ class MephistoApp {
     );
   }
 
-  private async finishDragWithoutGlobalEvent(): Promise<void> {
+  private async finishDragWithoutGlobalEvent(allowDock = false): Promise<void> {
     if (this.dragMode === 'none') return;
     await this.dragPositionTask;
     if (!this.hasActiveDrag()) return;
+    if (allowDock && this.edgeDockPreview !== 'none' && this.edgeDockPreviewMon &&
+        this.edgeDock === 'none' && !this.settingsOpen) {
+      const { edgeDockPreview: side, edgeDockPreviewY: y, edgeDockPreviewMon: monitor } = this;
+      this.edgeDockPreview = 'none';
+      this.edgeDockPreviewMon = null;
+      await this.enterMagneticEdgeDock(side, y, monitor);
+      return;
+    }
     const wasPet = this.dragMode === 'pet' || this.dragMode === 'edge';
     this.dragMode = 'none';
     this.pendingDragPos = null;
@@ -809,8 +864,10 @@ class MephistoApp {
           bottom: (area.position.y + area.size.height) / scale,
         };
       });
-      await win.setIgnoreCursorEvents(false);
-      this.nativeIgnoreCursor = false;
+      if (!this.rustOwnsHitTest) {
+        await win.setIgnoreCursorEvents(false);
+        this.nativeIgnoreCursor = false;
+      }
     }
   }
 
@@ -1629,7 +1686,7 @@ class MephistoApp {
       }
 
       if (this.edgeDock === 'none') {
-        if (this.settingsOpen) return;
+        if (this.settingsOpen || this.isMacDesktop) return;
         if (petLeft + 95 <= monLeft + 24 || this.lastScreenMouseNx <= -0.96) {
           const snapY = this.clampPetWindowY(stageY, monTop, monBottom);
           await this.applyEdgeDock('left', monLeft, snapY);
@@ -2631,6 +2688,18 @@ class MephistoApp {
     this.checkingFullscreen = true;
     const message = this.getElementById('window-behavior-message');
     try {
+      if (this.isMacDesktop) {
+        const topmost = this.alwaysOnTop;
+        const yieldFullscreen = this.yieldFullscreen;
+        if (topmost !== this.appliedAlwaysOnTop || yieldFullscreen !== this.appliedMacFullscreenYield) {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('configure_macos_pet_window', { topmost, yieldFullscreen });
+          this.appliedAlwaysOnTop = topmost;
+          this.appliedMacFullscreenYield = yieldFullscreen;
+        }
+        if (message) message.textContent = '';
+        return;
+      }
       let fullscreen = false;
       if (this.alwaysOnTop && this.yieldFullscreen) {
         const { invoke } = await import('@tauri-apps/api/core');
@@ -2692,7 +2761,7 @@ class MephistoApp {
       window.addEventListener('pointermove', event => this.moveWindowFromLocalPointer(event));
       window.addEventListener('pointerup', () => {
         this.isLeftMouseHeld = false;
-        window.setTimeout(() => { void this.finishDragWithoutGlobalEvent(); }, 80);
+        window.setTimeout(() => { void this.finishDragWithoutGlobalEvent(true); }, 80);
       });
       window.addEventListener('pointercancel', () => {
         this.isLeftMouseHeld = false;
@@ -2735,29 +2804,7 @@ class MephistoApp {
             screenX >= m.left && screenX <= m.right && screenY >= m.top && screenY <= m.bottom
           ) ?? this.dragMonitors[0];
 
-          if (mon && !this.settingsOpen && this.edgeDock === 'none') {
-            const hasLeftNeighbor = this.dragMonitors.some((m) =>
-              Math.abs(m.right - mon.left) < 40 && screenY >= m.top && screenY <= m.bottom
-            );
-            const hasRightNeighbor = this.dragMonitors.some((m) =>
-              Math.abs(m.left - mon.right) < 40 && screenY >= m.top && screenY <= m.bottom
-            );
-            // Live KuroCat-style Edge-Peek preview while dragging; snaps cleanly on release instead of hijacking mid-drag.
-            let nextPreview: EdgeDockSide = 'none';
-            if (!hasLeftNeighbor && (nextWinX + 125 <= mon.left + 40 || screenX <= mon.left + 40)) {
-              nextPreview = 'left';
-            } else if (!hasRightNeighbor && (nextWinX + this.petWidth - 125 >= mon.right - 40 || screenX >= mon.right - 40)) {
-              nextPreview = 'right';
-            }
-            this.edgeDockPreview = nextPreview;
-            this.edgeDockPreviewY = nextStageY;
-            this.edgeDockPreviewMon = nextPreview !== 'none' ? mon : null;
-            this.scene3D.setEdgeDockPreview(nextPreview);
-          } else if (this.edgeDockPreview !== 'none') {
-            this.edgeDockPreview = 'none';
-            this.edgeDockPreviewMon = null;
-            this.scene3D.setEdgeDockPreview('none');
-          }
+          this.updateDragEdgePreview(mon, screenX, screenY, nextWinX, nextStageY);
 
           if (this.dragMode === 'pet') {
             const now = performance.now();
@@ -2778,7 +2825,7 @@ class MephistoApp {
             mon ? clamp(nextWinX, mon.left, mon.right - this.petWidth) : nextWinX,
             windowY
           );
-          if (this.nativeIgnoreCursor) {
+          if (!this.rustOwnsHitTest && this.nativeIgnoreCursor) {
             this.nativeIgnoreCursor = false;
             void win.setIgnoreCursorEvents(false).catch(() => {});
           }
@@ -2786,13 +2833,12 @@ class MephistoApp {
         }
 
         this.scene3D.setExternalEdgeHover(clientX, clientY);
-        const element = document.elementFromPoint(clientX, clientY);
-        const ui = element?.closest('button,input,label,#settings-popover,#lookbook-overlay,#btn-settings-gear');
-        const hit = this.scene3D.hitsDesktopContent(clientX, clientY);
-
-        // On Windows, the Rust native hit-test loop manages click-through directly with zero IPC lag.
-        if (!navigator.userAgent.includes('Windows')) {
-          const ignore = !ui && !hit && !this.edgePullActive;
+        // On Windows, Rust owns click-through and needs no JS hit test or IPC.
+        if (!this.rustOwnsHitTest) {
+          const element = document.elementFromPoint(clientX, clientY);
+          const ui = element?.closest('button,input,label,#settings-popover,#lookbook-overlay,#btn-settings-gear');
+          const hit = this.scene3D.hitsDesktopContent(clientX, clientY);
+          const ignore = !ui && !hit && !this.edgePullActive && !this.isLeftMouseHeld;
           if (ignore !== this.nativeIgnoreCursor) {
             this.nativeIgnoreCursor = ignore;
             void win.setIgnoreCursorEvents(ignore).catch(() => { this.nativeIgnoreCursor = !ignore; });
@@ -2840,7 +2886,7 @@ class MephistoApp {
       });
       await listen<boolean>('input-status', ev => {
         this.nativeInputReady = ev.payload;
-        if (!ev.payload) {
+        if (!ev.payload && !this.rustOwnsHitTest) {
           this.nativeIgnoreCursor = false;
           void win.setIgnoreCursorEvents(false).catch(() => {});
         }
@@ -2850,8 +2896,10 @@ class MephistoApp {
           await this.setSettingsOpen(true);
         } else if (ev.payload === 'reset') {
           await this.applyEdgeDock('none');
-          await win.setIgnoreCursorEvents(false);
-          this.nativeIgnoreCursor = false;
+          if (!this.rustOwnsHitTest) {
+            await win.setIgnoreCursorEvents(false);
+            this.nativeIgnoreCursor = false;
+          }
         } else if (ev.payload === 'privacy') {
           this.autoPasswordPrivacy = !this.autoPasswordPrivacy;
           if (!this.autoPasswordPrivacy && this.passwordPrivacy) this.setPrivacyMode(false, true);
@@ -2867,7 +2915,7 @@ class MephistoApp {
       });
 
       this.nativeInputReady = await invoke<boolean>('desktop_ready');
-      if (!this.nativeInputReady) {
+      if (!this.nativeInputReady && !this.rustOwnsHitTest) {
         this.nativeIgnoreCursor = false;
         await win.setIgnoreCursorEvents(false).catch(() => {});
       }

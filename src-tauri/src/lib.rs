@@ -8,6 +8,8 @@ use tauri::{AppHandle, Emitter, Manager};
 mod desktop;
 mod desktop_settings;
 mod logger;
+#[cfg(target_os = "macos")]
+mod macos_updater;
 #[cfg(windows)]
 mod updater;
 #[cfg(windows)]
@@ -136,11 +138,13 @@ fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn get_windows_update_status() -> Result<serde_json::Value, String> {
+fn get_desktop_update_status() -> Result<serde_json::Value, String> {
     #[cfg(windows)]
     return serde_json::to_value(updater::get_update_status().map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string());
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos_updater::status();
+    #[cfg(not(any(windows, target_os = "macos")))]
     Ok(serde_json::json!({
         "currentVersion": env!("CARGO_PKG_VERSION"),
         "state": "unsupported",
@@ -150,18 +154,22 @@ fn get_windows_update_status() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-async fn check_windows_update(force: Option<bool>) -> Result<Option<String>, String> {
+async fn check_desktop_update(app: AppHandle, force: Option<bool>) -> Result<Option<String>, String> {
     #[cfg(windows)]
-    return updater::check_windows_update(force.unwrap_or(false)).await;
-    #[cfg(not(windows))]
-    { let _ = force; Err("当前系统暂不支持应用内更新".into()) }
+    { let _ = app; return updater::check_windows_update(force.unwrap_or(false)).await; }
+    #[cfg(target_os = "macos")]
+    return macos_updater::check(&app, force.unwrap_or(false)).await;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    { let _ = (app, force); Err("当前系统暂不支持应用内更新".into()) }
 }
 
 #[tauri::command]
-async fn install_windows_update(app: AppHandle, version: String) -> Result<(), String> {
+async fn install_desktop_update(app: AppHandle, version: String) -> Result<(), String> {
     #[cfg(windows)]
     return updater::install_windows_update(app, version).await;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos_updater::install(app, version).await;
+    #[cfg(not(any(windows, target_os = "macos")))]
     { let _ = (app, version); Err("当前系统暂不支持应用内更新".into()) }
 }
 
@@ -180,21 +188,40 @@ fn set_window_bounds(window: tauri::WebviewWindow, x: i32, y: i32, width: u32, h
 
 #[tauri::command]
 fn move_window_fast(window: tauri::WebviewWindow, x: i32, y: i32) -> Result<(), String> {
-    let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let px = (x as f64 * scale).round() as i32;
-    let py = (y as f64 * scale).round() as i32;
+    #[cfg(target_os = "macos")]
+    return window.set_position(tauri::LogicalPosition::new(x as f64, y as f64))
+        .map_err(|e| e.to_string());
 
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     {
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+        let px = (x as f64 * scale).round() as i32;
+        let py = (y as f64 * scale).round() as i32;
+
+        #[cfg(windows)]
+        {
         use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
         let hwnd = windows::Win32::Foundation::HWND(window.hwnd().map_err(|e| e.to_string())?.0);
         unsafe { SetWindowPos(hwnd, None, px, py, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER) }
             .map_err(|e| e.to_string())
-    }
-
-    #[cfg(not(windows))]
-    {
+        }
+        #[cfg(not(windows))]
         window.set_position(tauri::PhysicalPosition::new(px, py)).map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+fn configure_macos_pet_window(window: tauri::WebviewWindow, topmost: bool, yield_fullscreen: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let main_window = window.clone();
+        window.run_on_main_thread(move || desktop::configure_macos_pet_window(&main_window, topmost, yield_fullscreen))
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, topmost, yield_fullscreen);
+        Ok(())
     }
 }
 
@@ -448,11 +475,19 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default()
             .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
             .build())
-        .invoke_handler(tauri::generate_handler![desktop_ready, foreground_fullscreen, autostart_enabled, set_autostart_enabled, get_windows_update_status, check_windows_update, install_windows_update, set_window_bounds, move_window_fast, reset_window_center, quit_app, open_log_folder, write_frontend_log, set_edge_dock_side, desktop_settings::get_settings, desktop_settings::update_settings, desktop_settings::create_settings_window, desktop_settings::hide_settings_window])
+        .invoke_handler(tauri::generate_handler![desktop_ready, foreground_fullscreen, autostart_enabled, set_autostart_enabled, configure_macos_pet_window, get_desktop_update_status, check_desktop_update, install_desktop_update, set_window_bounds, move_window_fast, reset_window_center, quit_app, open_log_folder, write_frontend_log, set_edge_dock_side, desktop_settings::get_settings, desktop_settings::update_settings, desktop_settings::create_settings_window, desktop_settings::hide_settings_window])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {
                 let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+            #[cfg(target_os = "macos")]
+            if macos_updater::enabled() {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = macos_updater::check(&handle, false).await;
+                });
             }
             desktop::setup(app)?;
             start_global_input_listener(app.handle().clone());

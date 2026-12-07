@@ -24,6 +24,21 @@ pub fn set_edge_dock(side: &str) {
     }
 }
 
+#[cfg(windows)]
+fn is_interactive_hit(side: u8, rx: f64, ry: f64) -> bool {
+    match side {
+        1 => (0.0..=0.42).contains(&rx) && (0.14..=0.88).contains(&ry),
+        2 => (0.58..=1.0).contains(&rx) && (0.14..=0.88).contains(&ry),
+        _ => {
+            let dx = (rx - 0.50) / 0.24;
+            let dy = (ry - 0.50) / 0.28;
+            let over_bird = dx * dx + dy * dy <= 1.0;
+            let over_desk = (0.04..=0.96).contains(&rx) && (0.72..=0.96).contains(&ry);
+            over_bird || over_desk
+        }
+    }
+}
+
 /// Set by the watcher when the user clicks outside the password field, cleared when they click
 /// back inside it (or when the field is no longer the focus). Shared with the global-input worker,
 /// which re-checks the detector on every keystroke and would otherwise re-arm the mask the moment
@@ -445,6 +460,45 @@ pub fn show(app: &AppHandle) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn configure_macos_pet_window(window: &tauri::WebviewWindow, topmost: bool, yield_fullscreen: bool) {
+    use objc::{msg_send, sel, sel_impl};
+
+    const JOIN_ALL_SPACES: usize = 1 << 0;
+    const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
+    const MANAGED: usize = 1 << 2;
+    const TRANSIENT: usize = 1 << 3;
+    const STATIONARY: usize = 1 << 4;
+    const FULLSCREEN_PRIMARY: usize = 1 << 7;
+    const FULLSCREEN_AUXILIARY: usize = 1 << 8;
+    const FULLSCREEN_NONE: usize = 1 << 9;
+    const PRIMARY: usize = 1 << 16;
+    const AUXILIARY: usize = 1 << 17;
+    const JOIN_ALL_APPLICATIONS: usize = 1 << 18;
+    const STATUS_WINDOW_LEVEL: isize = 25;
+    const NORMAL_WINDOW_LEVEL: isize = 0;
+
+    let Ok(raw) = window.ns_window() else { return };
+    let native = raw.cast::<objc::runtime::Object>();
+    // Call on the AppKit thread, including when settings change.
+    unsafe {
+        let mut behavior: usize = msg_send![native, collectionBehavior];
+        behavior &= !(MOVE_TO_ACTIVE_SPACE | MANAGED | TRANSIENT | FULLSCREEN_PRIMARY |
+            FULLSCREEN_AUXILIARY | FULLSCREEN_NONE | PRIMARY | AUXILIARY | JOIN_ALL_APPLICATIONS);
+        behavior |= JOIN_ALL_SPACES | STATIONARY;
+        behavior |= if yield_fullscreen {
+            FULLSCREEN_NONE
+        } else if objc2::available!(macos = 13.0) {
+            JOIN_ALL_APPLICATIONS
+        } else {
+            FULLSCREEN_AUXILIARY
+        };
+        let _: () = msg_send![native, setCollectionBehavior: behavior];
+        let level = if topmost { STATUS_WINDOW_LEVEL } else { NORMAL_WINDOW_LEVEL };
+        let _: () = msg_send![native, setLevel: level];
+    }
+}
+
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let is_visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
     let visibility_item = MenuItem::with_id(app, "toggle_visibility", if is_visible { "隐藏鸦鸦" } else { "显示鸦鸦" }, true, None::<&str>)?;
@@ -508,8 +562,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(target_os = "macos")]
         {
-            // Join all macOS Spaces including native Fullscreen Spaces (Safari, Photos, etc.)
-            let _ = window.set_visible_on_all_workspaces(true);
+            configure_macos_pet_window(&window, true, false);
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -615,23 +668,107 @@ fn start_password_watcher(app: AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
-fn start_password_watcher(app: AppHandle) {
+mod macos_password {
+    use std::{ffi::c_void, ptr::null, thread, time::Duration};
+    use tauri::{AppHandle, Emitter};
+
+    type CfRef = *const c_void;
+
     #[link(name = "Carbon", kind = "framework")]
     extern "C" {
-        fn IsSecureEventInputEnabled() -> bool;
+        fn IsSecureEventInputEnabled() -> u8;
     }
 
-    std::thread::spawn(move || {
-        let mut previous = false;
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            let active = unsafe { IsSecureEventInputEnabled() };
-            if active != previous {
-                previous = active;
-                let _ = app.emit("privacy-mode", active);
-            }
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+        fn AXUIElementCreateSystemWide() -> CfRef;
+        fn AXUIElementSetMessagingTimeout(element: CfRef, timeout: f32) -> i32;
+        fn AXUIElementCopyAttributeValue(element: CfRef, attribute: CfRef, value: *mut CfRef) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(value: CfRef);
+        fn CFStringCreateWithCString(allocator: CfRef, value: *const std::ffi::c_char, encoding: u32) -> CfRef;
+        fn CFEqual(left: CfRef, right: CfRef) -> u8;
+    }
+
+    struct OwnedCf(CfRef);
+
+    impl OwnedCf {
+        fn from_owned(value: CfRef) -> Option<Self> {
+            if value.is_null() { None } else { Some(Self(value)) }
         }
-    });
+
+        fn string(value: &std::ffi::CStr) -> Option<Self> {
+            const UTF8: u32 = 0x0800_0100;
+            Self::from_owned(unsafe { CFStringCreateWithCString(null(), value.as_ptr(), UTF8) })
+        }
+
+        fn attribute(&self, name: &Self) -> Option<Self> {
+            let mut value = null();
+            let status = unsafe { AXUIElementCopyAttributeValue(self.0, name.0, &mut value) };
+            if status == 0 { Self::from_owned(value) } else { None }
+        }
+    }
+
+    impl Drop for OwnedCf {
+        fn drop(&mut self) { unsafe { CFRelease(self.0) }; }
+    }
+
+    struct FocusProbe {
+        system: OwnedCf,
+        focused: OwnedCf,
+        subrole: OwnedCf,
+        secure_text: OwnedCf,
+    }
+
+    impl FocusProbe {
+        fn new() -> Option<Self> {
+            let system = OwnedCf::from_owned(unsafe { AXUIElementCreateSystemWide() })?;
+            if unsafe { AXUIElementSetMessagingTimeout(system.0, 0.08) } != 0 {
+                return None;
+            }
+            Some(Self {
+                system,
+                focused: OwnedCf::string(c"AXFocusedUIElement")?,
+                subrole: OwnedCf::string(c"AXSubrole")?,
+                secure_text: OwnedCf::string(c"AXSecureTextField")?,
+            })
+        }
+
+        fn detects_password(&self) -> bool {
+            self.system.attribute(&self.focused)
+                .and_then(|focused| focused.attribute(&self.subrole))
+                .is_some_and(|role| unsafe { CFEqual(role.0, self.secure_text.0) != 0 })
+        }
+    }
+
+    pub(super) fn start(app: AppHandle) {
+        thread::spawn(move || {
+            let mut probe = None;
+            let mut previous = false;
+            loop {
+                thread::sleep(Duration::from_millis(150));
+                let secure_input = unsafe { IsSecureEventInputEnabled() != 0 };
+                let active = secure_input || (unsafe { AXIsProcessTrusted() } && {
+                    if probe.is_none() {
+                        probe = FocusProbe::new();
+                    }
+                    probe.as_ref().is_some_and(FocusProbe::detects_password)
+                });
+                if active != previous && app.emit("privacy-mode", active).is_ok() {
+                    previous = active;
+                }
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn start_password_watcher(app: AppHandle) {
+    macos_password::start(app);
 }
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
@@ -657,6 +794,7 @@ fn start_hit_test_loop(app: AppHandle) {
             };
             let hwnd = HWND(raw_hwnd.0);
             if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                last_ignore = None;
                 continue;
             }
             let mut rc = RECT::default();
@@ -674,21 +812,8 @@ fn start_hit_test_loop(app: AppHandle) {
             let rx = (pt.x - rc.left) as f64 / w;
             let ry = (pt.y - rc.top) as f64 / h;
 
-            let over_interactive = match EDGE_DOCK_SIDE.load(Ordering::Relaxed) {
-                // Left edge-dock: only the peeking bird on the left edge is clickable.
-                1 => (0.0..=0.42).contains(&rx) && (0.14..=0.88).contains(&ry),
-                // Right edge-dock: only the peeking bird on the right edge is clickable.
-                2 => (0.58..=1.0).contains(&rx) && (0.14..=0.88).contains(&ry),
-                // Normal stance: head/body ellipse + bottom keyboard/mouse band + gear button.
-                _ => {
-                    let dx = (rx - 0.50) / 0.24;
-                    let dy = (ry - 0.50) / 0.28;
-                    let over_bird = dx * dx + dy * dy <= 1.0;
-                    let over_desk = (0.04..=0.96).contains(&rx) && (0.72..=0.96).contains(&ry);
-                    let over_gear = (0.70..=0.88).contains(&rx) && (0.18..=0.34).contains(&ry);
-                    over_bird || over_desk || over_gear
-                }
-            };
+            let over_interactive =
+                is_interactive_hit(EDGE_DOCK_SIDE.load(Ordering::Relaxed), rx, ry);
             let ignore = !over_interactive && !(lbtn_down && last_ignore == Some(false));
 
             if last_ignore != Some(ignore) {
@@ -702,3 +827,24 @@ fn start_hit_test_loop(app: AppHandle) {
 
 #[cfg(not(windows))]
 fn start_hit_test_loop(_: AppHandle) {}
+
+#[cfg(all(test, windows))]
+mod hit_test_tests {
+    use super::is_interactive_hit;
+
+    #[test]
+    fn transparent_space_and_hidden_gear_pass_through() {
+        assert!(is_interactive_hit(0, 0.50, 0.50));
+        assert!(is_interactive_hit(0, 0.50, 0.90));
+        assert!(!is_interactive_hit(0, 0.85, 0.25));
+        assert!(!is_interactive_hit(0, 0.02, 0.10));
+    }
+
+    #[test]
+    fn docked_bird_only_captures_its_screen_edge() {
+        assert!(is_interactive_hit(1, 0.20, 0.50));
+        assert!(!is_interactive_hit(1, 0.80, 0.50));
+        assert!(is_interactive_hit(2, 0.80, 0.50));
+        assert!(!is_interactive_hit(2, 0.20, 0.50));
+    }
+}

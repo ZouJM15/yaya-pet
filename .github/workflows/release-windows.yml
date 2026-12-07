@@ -1,6 +1,13 @@
 name: Release Windows
 
 on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the verified installer to the website and GitHub Release'
+        type: boolean
+        required: true
+        default: false
   push:
     branches: ['codex/release-v*']
 
@@ -61,6 +68,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
     needs: build
     runs-on: ubuntu-latest
     permissions:

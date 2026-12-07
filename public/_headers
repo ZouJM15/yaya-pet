@@ -7,3 +7,6 @@
 
 /downloads/windows-x64.json
   Cache-Control: no-store
+
+/downloads/macos.json
+  Cache-Control: no-store

@@ -32,7 +32,7 @@ export interface SettingsViewPatch {
   dynamic: { path: number[]; children: SerializedNode[] }[];
 }
 
-interface WindowsUpdateStatus {
+interface DesktopUpdateStatus {
   state: 'unknown' | 'checking' | 'current' | 'available' | 'error' | 'unsupported';
   currentVersion: string;
   latestVersion: string | null;
@@ -147,10 +147,10 @@ export async function mountDesktopSettings(): Promise<void> {
   let updateVersion: string | null = null;
   let checkingUpdate = false;
   let installingUpdate = false;
-  let displayedUpdateStatus: WindowsUpdateStatus = {
+  let displayedUpdateStatus: DesktopUpdateStatus = {
     state: 'unknown', currentVersion: '', latestVersion: null, checking: false,
   };
-  const showUpdateStatus = (status: WindowsUpdateStatus): void => {
+  const showUpdateStatus = (status: DesktopUpdateStatus): void => {
     displayedUpdateStatus = status;
     if (status.currentVersion) currentVersion = status.currentVersion;
     currentVersionLabel.textContent = `当前 v${currentVersion}`;
@@ -169,7 +169,7 @@ export async function mountDesktopSettings(): Promise<void> {
       updateButton.textContent = '无法检查，点击重试';
       updateButton.title = '点击重新检查更新';
     } else if (status.state === 'unsupported') {
-      updateButton.textContent = '仅 Windows 支持更新';
+      updateButton.textContent = '此构建未启用应用内更新';
       updateButton.title = '';
     } else {
       updateButton.textContent = '正在检查…';
@@ -179,21 +179,25 @@ export async function mountDesktopSettings(): Promise<void> {
   const refreshUpdate = async (force = false): Promise<void> => {
     if (checkingUpdate || installingUpdate) return;
     checkingUpdate = true;
-    if (!updateVersion && displayedUpdateStatus.state !== 'current') {
+    if (force || (!updateVersion && displayedUpdateStatus.state !== 'current')) {
       showUpdateStatus({ state: 'checking', currentVersion: '', latestVersion: null, checking: true });
     } else showUpdateStatus(displayedUpdateStatus);
     try {
-      const version = await invoke<string | null>('check_windows_update', { force });
+      const version = await invoke<string | null>('check_desktop_update', { force });
       showUpdateStatus({
         state: version ? 'available' : 'current', currentVersion: '',
         latestVersion: version, checking: false,
       });
     } catch (error) {
+      checkingUpdate = false;
       showUpdateStatus({ state: 'error', currentVersion: '', latestVersion: null, checking: false });
       updateButton.title = String(error);
+      return;
     } finally {
-      checkingUpdate = false;
-      showUpdateStatus(displayedUpdateStatus);
+      if (checkingUpdate) {
+        checkingUpdate = false;
+        showUpdateStatus(displayedUpdateStatus);
+      }
     }
   };
   const onUpdateClick = async (): Promise<void> => {
@@ -207,7 +211,7 @@ export async function mountDesktopSettings(): Promise<void> {
     updateButton.disabled = true;
     updateButton.textContent = `正在下载 v${version}…`;
     try {
-      await invoke('install_windows_update', { version });
+      await invoke('install_desktop_update', { version });
       updateButton.textContent = '正在安装…';
     } catch (error) {
       showUpdateStatus({ state: 'error', currentVersion: '', latestVersion: null, checking: false });
@@ -219,7 +223,7 @@ export async function mountDesktopSettings(): Promise<void> {
   };
   const initializeUpdateStatus = async (): Promise<void> => {
     try {
-      const status = await invoke<WindowsUpdateStatus>('get_windows_update_status');
+      const status = await invoke<DesktopUpdateStatus>('get_desktop_update_status');
       showUpdateStatus(status);
       if (status.state === 'unsupported' || status.state === 'error') return;
     } catch (error) {
@@ -421,7 +425,9 @@ export async function mountDesktopSettings(): Promise<void> {
   });
   window.addEventListener('focus', () => {
     void emitTo('main', 'settings-ready');
-    if (displayedUpdateStatus.state !== 'error') void refreshUpdate();
+    if (displayedUpdateStatus.state === 'current' || displayedUpdateStatus.state === 'available') {
+      void refreshUpdate();
+    }
   });
   await getCurrentWindow().onCloseRequested(event => {
     event.preventDefault();

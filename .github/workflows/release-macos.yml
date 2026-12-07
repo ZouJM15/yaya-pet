@@ -3,7 +3,7 @@ name: Release macOS
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/release-v*']
+    branches: ['codex/release-v*', 'codex/macos-test-v*']
 
 concurrency:
   group: macos-release
@@ -32,22 +32,44 @@ jobs:
         env:
           MACOS_SIGNING_CERT_P12_BASE64: ${{ secrets.MACOS_SIGNING_CERT_P12_BASE64 }}
           MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+          YAYA_MACOS_UPDATER_PUBLIC_KEY: ${{ vars.YAYA_MACOS_UPDATER_PUBLIC_KEY }}
         run: |
           version=$(node -p "require('./package.json').version")
           npm run tauri -- build --target universal-apple-darwin --bundles app
           app_path="src-tauri/target/universal-apple-darwin/release/bundle/macos/鸦鸦桌宠.app"
           test -d "$app_path"
           bash scripts/macos-codesign.sh "$app_path"
+          if [[ -n "$YAYA_MACOS_UPDATER_PUBLIC_KEY" ]]; then
+            archive="yaya-pet-v${version}-macos-universal.app.tar.gz"
+            tar -czf "$archive" -C "$(dirname "$app_path")" "$(basename "$app_path")"
+          fi
           mkdir -p dmg_staging
           cp -R "$app_path" dmg_staging/
           ln -s /Applications dmg_staging/Applications
           dmg_name="yaya-pet-v${version}-macos-universal.dmg"
           hdiutil create -volname "鸦鸦桌宠" -srcfolder dmg_staging -ov -format UDZO "$dmg_name"
           shasum -a 256 "$dmg_name" > SHA256SUMS-macos.txt
+      - name: Sign Mac application update
+        if: vars.YAYA_MACOS_UPDATER_PUBLIC_KEY != ''
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          version=$(node -p "require('./package.json').version")
+          archive="yaya-pet-v${version}-macos-universal.app.tar.gz"
+          npm run tauri -- signer sign --app-version "$version" "$archive"
+          jq -n --arg version "$version" \
+            --arg url "https://yaya.jamiezou.cn/downloads/$archive" \
+            --rawfile signature "$archive.sig" \
+            '{version:$version, platforms:{"darwin-aarch64":{url:$url,signature:($signature|rtrimstr("\n"))}, "darwin-x86_64":{url:$url,signature:($signature|rtrimstr("\n"))}}}' > macos.json
       - uses: actions/upload-artifact@v4
         with:
           name: yaya-macos-universal
           path: |
             yaya-pet-v*-macos-universal.dmg
+            yaya-pet-v*-macos-universal.app.tar.gz
+            yaya-pet-v*-macos-universal.app.tar.gz.sig
+            macos.json
             SHA256SUMS-macos.txt
           if-no-files-found: error
