@@ -2744,9 +2744,9 @@ class MephistoApp {
             );
             // Live KuroCat-style Edge-Peek preview while dragging; snaps cleanly on release instead of hijacking mid-drag.
             let nextPreview: EdgeDockSide = 'none';
-            if (!hasLeftNeighbor && (nextWinX + 105 <= mon.left + 22 || screenX <= mon.left + 20)) {
+            if (!hasLeftNeighbor && (nextWinX + 125 <= mon.left + 40 || screenX <= mon.left + 40)) {
               nextPreview = 'left';
-            } else if (!hasRightNeighbor && (nextWinX + 255 >= mon.right - 22 || screenX >= mon.right - 20)) {
+            } else if (!hasRightNeighbor && (nextWinX + this.petWidth - 125 >= mon.right - 40 || screenX >= mon.right - 40)) {
               nextPreview = 'right';
             }
             this.edgeDockPreview = nextPreview;

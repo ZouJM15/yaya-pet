@@ -506,7 +506,15 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .build(app)?;
 
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_focusable(false);
+        #[cfg(target_os = "macos")]
+        {
+            // Join all macOS Spaces including native Fullscreen Spaces (Safari, Photos, etc.)
+            let _ = window.set_visible_on_all_workspaces(true);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = window.set_focusable(false);
+        }
         let visibility_for_window = visibility_item.clone();
         // There is no taskbar button any more, so a close request (Alt+F4) must not kill the
         // process with no way back: hide to the tray and let "退出" be the only exit.
@@ -606,7 +614,27 @@ fn start_password_watcher(app: AppHandle) {
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn start_password_watcher(app: AppHandle) {
+    #[link(name = "Carbon", kind = "framework")]
+    extern "C" {
+        fn IsSecureEventInputEnabled() -> bool;
+    }
+
+    std::thread::spawn(move || {
+        let mut previous = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let active = unsafe { IsSecureEventInputEnabled() };
+            if active != previous {
+                previous = active;
+                let _ = app.emit("privacy-mode", active);
+            }
+        }
+    });
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 fn start_password_watcher(_: AppHandle) {}
 
 #[cfg(windows)]

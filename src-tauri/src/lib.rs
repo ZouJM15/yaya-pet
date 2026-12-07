@@ -52,6 +52,15 @@ const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 #[cfg(windows)]
 const AUTOSTART_VALUE: &str = "YayaPet";
 
+#[cfg(target_os = "macos")]
+fn macos_launch_agent_path() -> Result<std::path::PathBuf, String> {
+    let home = std::env::var_os("HOME").ok_or("无法获取用户主目录")?;
+    Ok(std::path::PathBuf::from(home)
+        .join("Library")
+        .join("LaunchAgents")
+        .join("com.yaya.yayapet.plist"))
+}
+
 #[tauri::command]
 fn autostart_enabled() -> Result<bool, String> {
     #[cfg(windows)]
@@ -64,7 +73,11 @@ fn autostart_enabled() -> Result<bool, String> {
             .map_err(|e| e.to_string())?;
         Ok(output.status.success())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Ok(macos_launch_agent_path()?.is_file())
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     { Ok(false) }
 }
 
@@ -86,7 +99,39 @@ fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
         if !result.status.success() { return Err("无法更新开机自启设置".into()); }
         Ok(enabled)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let plist_path = macos_launch_agent_path()?;
+        if enabled {
+            if let Some(parent) = plist_path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let plist = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.yaya.yayapet</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{}</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+"#,
+                exe.display()
+            );
+            std::fs::write(&plist_path, plist).map_err(|e| e.to_string())?;
+        } else if plist_path.exists() {
+            std::fs::remove_file(&plist_path).map_err(|e| e.to_string())?;
+        }
+        Ok(enabled)
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     { let _ = enabled; Err("此平台暂不支持开机自启".into()) }
 }
 
@@ -421,7 +466,14 @@ pub fn run() {
 
     match build_result {
         Ok(app) => {
-            app.run(|_, _| {});
+            app.run(|app_handle, event| {
+                #[cfg(target_os = "macos")]
+                if let tauri::RunEvent::Reopen { .. } = event {
+                    desktop::show(app_handle);
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = (app_handle, event);
+            });
         }
         Err(err) => {
             let msg = format!("鸦鸦桌宠启动失败：\n{err}\n\n诊断日志目录：{}", logger::log_dir().display());

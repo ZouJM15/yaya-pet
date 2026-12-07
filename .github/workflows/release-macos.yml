@@ -29,12 +29,15 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Build Universal macOS .app and .dmg
+        env:
+          MACOS_SIGNING_CERT_P12_BASE64: ${{ secrets.MACOS_SIGNING_CERT_P12_BASE64 }}
+          MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
         run: |
           version=$(node -p "require('./package.json').version")
           npm run tauri -- build --target universal-apple-darwin --bundles app
           app_path="src-tauri/target/universal-apple-darwin/release/bundle/macos/鸦鸦桌宠.app"
           test -d "$app_path"
-          codesign --force --deep --sign - "$app_path"
+          bash scripts/macos-codesign.sh "$app_path"
           mkdir -p dmg_staging
           cp -R "$app_path" dmg_staging/
           ln -s /Applications dmg_staging/Applications
