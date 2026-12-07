@@ -61,7 +61,7 @@ where
             (CGEventTapLocation::Session, CGEventTapOption::ListenOnly),
             (CGEventTapLocation::HID, CGEventTapOption::ListenOnly),
         ];
-        for (location, option) in attempts.into_iter().skip(if trusted { 0 } else { 2 }) {
+        for (location, option) in IntoIterator::into_iter(attempts).skip(if trusted { 0 } else { 2 }) {
             tap = CGEventTapCreate(
                 location,
                 kCGHeadInsertEventTap,
