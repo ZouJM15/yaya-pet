@@ -1273,6 +1273,10 @@ export class MephistoCharacter3D {
 
   public setFaceMood(mood: FaceMood3D): void {
     this.faceMood = mood;
+    if (mood === 'privacy') {
+      this.edgeNodPos = 0;
+      this.edgeNodVel = 0;
+    }
   }
 
   public setBehaviorState(state: BehaviorState3D, instant = false): void {

@@ -7,6 +7,8 @@ use core_graphics::event::{CGEventTapLocation, CGEventType};
 use std::os::raw::c_void;
 
 static mut GLOBAL_CALLBACK: Option<Box<dyn FnMut(Event)>> = None;
+const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
+const TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 
 #[link(name = "Cocoa", kind = "framework")]
 extern "C" {}
@@ -15,8 +17,15 @@ unsafe extern "C" fn raw_callback(
     _proxy: CGEventTapProxy,
     _type: CGEventType,
     cg_event: CGEventRef,
-    _user_info: *mut c_void,
+    user_info: *mut c_void,
 ) -> CGEventRef {
+    if matches!(_type as u32, TAP_DISABLED_BY_TIMEOUT | TAP_DISABLED_BY_USER_INPUT) {
+        let tap = *user_info.cast::<CFMachPortRef>();
+        if !tap.is_null() {
+            CGEventTapEnable(tap, true);
+        }
+        return cg_event;
+    }
     // println!("Event ref {:?}", cg_event_ptr);
     // let cg_event: CGEvent = transmute_copy::<*mut c_void, CGEvent>(&cg_event_ptr);
     let opt = KEYBOARD_STATE.lock();
@@ -39,14 +48,19 @@ where
     unsafe {
         GLOBAL_CALLBACK = Some(Box::new(callback));
         let _pool = NSAutoreleasePool::new(nil);
-        let tap = CGEventTapCreate(
-            CGEventTapLocation::HID, // HID, Session, AnnotatedSession,
-            kCGHeadInsertEventTap,
-            CGEventTapOption::ListenOnly,
-            kCGEventMaskForAllEvents,
-            raw_callback,
-            nil,
-        );
+        let mut tap: CFMachPortRef = std::ptr::null();
+        let context = (&mut tap as *mut CFMachPortRef).cast();
+        for location in [CGEventTapLocation::Session, CGEventTapLocation::HID] {
+            tap = CGEventTapCreate(
+                location,
+                kCGHeadInsertEventTap,
+                CGEventTapOption::ListenOnly,
+                kCGEventMaskForAllEvents,
+                raw_callback,
+                context,
+            );
+            if !tap.is_null() { break; }
+        }
         if tap.is_null() {
             return Err(ListenError::EventTapError);
         }

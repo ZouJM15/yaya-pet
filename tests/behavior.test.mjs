@@ -136,6 +136,13 @@ test('edge docked state blocks sleep, singing, caw, and grab while keeping work,
   assert.equal(pet.state, 'happy');
   pet.anger();
   assert.equal(pet.state, 'angry');
+  pet.setPrivacy(true);
+  advance(pet, 9);
+  pet.work();
+  assert.equal(pet.state, 'idle', 'secure input does not animate a docked bird');
+  pet.setPrivacy(false);
+  pet.work();
+  assert.equal(pet.state, 'work', 'typing resumes without leaving the edge');
   pet.setEdgeDocked(false);
   assert.equal(pet.state, 'idle');
   assert.equal(pet.grab(), true);

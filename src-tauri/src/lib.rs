@@ -9,6 +9,8 @@ mod desktop;
 mod desktop_settings;
 mod logger;
 #[cfg(target_os = "macos")]
+mod macos_hid;
+#[cfg(target_os = "macos")]
 mod macos_updater;
 #[cfg(windows)]
 mod updater;
@@ -326,11 +328,57 @@ fn classify_key(key: &Key) -> &'static str {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn macos_cursor_position() -> Option<(f64, f64)> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Point { x: f64, y: f64 }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventCreate(source: *const c_void) -> *const c_void;
+        fn CGEventGetLocation(event: *const c_void) -> Point;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(value: *const c_void);
+    }
+
+    unsafe {
+        let event = CGEventCreate(std::ptr::null());
+        if event.is_null() { return None; }
+        let point = CGEventGetLocation(event);
+        CFRelease(event);
+        Some((point.x, point.y))
+    }
+}
+
 fn start_global_input_listener(app: AppHandle) {
     thread::spawn(move || {
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = std::sync::mpsc::channel::<(EventType, bool)>();
+        #[cfg(target_os = "macos")]
+        macos_hid::start(sender.clone());
+        #[cfg(target_os = "macos")]
+        {
+            let cursor_sender = sender.clone();
+            thread::spawn(move || {
+                let mut previous = None;
+                loop {
+                    thread::sleep(Duration::from_millis(25));
+                    let Some((x, y)) = macos_cursor_position() else { continue };
+                    if previous != Some((x, y)) {
+                        previous = Some((x, y));
+                        if cursor_sender.send((EventType::MouseMove { x, y }, false)).is_err() {
+                            break;
+                        }
+                    }
+                }
+            });
+        }
         let status_app = app.clone();
         thread::spawn(move || {
+            #[cfg(not(target_os = "macos"))]
             INPUT_READY.store(true, Ordering::Relaxed);
             let mut last_motion = Instant::now() - Duration::from_secs(1);
             let result = listen(move |event: Event| {
@@ -340,17 +388,65 @@ fn start_global_input_listener(app: AppHandle) {
                 }
                 // The OS input hook must return immediately. Window queries and
                 // JavaScript delivery belong on this worker's receiver thread.
-                let _ = sender.send(event.event_type);
+                let _ = sender.send((event.event_type, true));
             });
             INPUT_READY.store(false, Ordering::Relaxed);
             let _ = status_app.emit("input-status", false);
-            if let Err(err) = result { eprintln!("Global input listener error: {:?}", err); }
+            match result {
+                Err(err) => logger::log("WARN", &format!("Global input listener failed: {err:?}")),
+                Ok(()) => logger::log("WARN", "Global input listener stopped"),
+            }
         });
         let mut last_mouse = Instant::now() - Duration::from_secs(1);
         let mut last_unknown_log = Instant::now() - Duration::from_secs(30);
         let password_detector = desktop::PasswordDetector::new();
         let mut password_focused = false;
-        for event_type in receiver {
+        #[cfg(target_os = "macos")]
+        let mut last_tap_motion = None::<Instant>;
+        #[cfg(target_os = "macos")]
+        let mut logged_key_sources = [false; 2];
+        #[cfg(target_os = "macos")]
+        let mut recent_keys = std::collections::HashMap::<Key, (bool, bool, Instant)>::new();
+        for (event_type, from_tap) in receiver {
+        #[cfg(not(target_os = "macos"))]
+        let _ = from_tap;
+        #[cfg(target_os = "macos")]
+        {
+            if from_tap && !INPUT_READY.swap(true, Ordering::Relaxed) {
+                logger::log("INFO", "macOS global input listener received its first event");
+                let _ = app.emit("input-status", true);
+            }
+            if matches!(event_type, EventType::MouseMove { .. }) {
+                if from_tap {
+                    last_tap_motion = Some(Instant::now());
+                } else if last_tap_motion.is_some_and(|at| at.elapsed() < Duration::from_millis(80)) {
+                    continue;
+                }
+            }
+            let key_event = match &event_type {
+                EventType::KeyPress(key) => Some((*key, true)),
+                EventType::KeyRelease(key) => Some((*key, false)),
+                _ => None,
+            };
+            if let Some((key, pressed)) = key_event {
+                if desktop::macos_password_active() {
+                    recent_keys.clear();
+                    continue;
+                }
+                let source = usize::from(from_tap);
+                if !logged_key_sources[source] && !matches!(key, Key::Unknown(_)) {
+                    logged_key_sources[source] = true;
+                    let channel = if from_tap { "CGEventTap" } else { "IOHIDManager" };
+                    logger::log("INFO", &format!("macOS {channel} delivered its first keyboard event"));
+                }
+                let duplicate = recent_keys.get(&key).is_some_and(|&(previous_pressed, previous_source, at)| {
+                    previous_pressed == pressed && previous_source != from_tap &&
+                        at.elapsed() < Duration::from_millis(60)
+                });
+                if duplicate { continue; }
+                recent_keys.insert(key, (pressed, from_tap, Instant::now()));
+            }
+        }
         match event_type {
             EventType::KeyPress(key) => {
                 if matches!(key, Key::Unknown(_)) {

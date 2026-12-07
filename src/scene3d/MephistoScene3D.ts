@@ -1341,9 +1341,10 @@ export class MephistoScene3D {
     this.syncBehavior();
     this.character.setFaceMood(enabled ? 'privacy' : 'aloof');
     if (enabled) {
-      this.leftWingState.holdTimer = 0;
-      this.rightWingState.holdTimer = 0;
+      this.releaseInput();
+      this.keyTimestamps = [];
     }
+    this.wakeRenderLoop();
   }
 
   public setShowKeyBubbles(show: boolean): void {
@@ -1576,7 +1577,7 @@ export class MephistoScene3D {
   }
 
   public handleKey(rawCode: string, pressed: boolean): void {
-    if (this.paused) return;
+    if (this.paused || (pressed && this.privacyMode)) return;
     const code = normalizeKeyCode3D(rawCode);
     const visualCode = this.peripherals.getVisualKeyCode(code);
 
@@ -1599,9 +1600,8 @@ export class MephistoScene3D {
         this.keyTimestamps = [];
       }
       this.syncBehavior();
-      if (!this.privacyMode) {
-        this.character.triggerEdgeNod();
-      }
+      this.character.triggerEdgeNod();
+      this.wakeRenderLoop();
       return;
     }
 

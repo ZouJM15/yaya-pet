@@ -670,13 +670,19 @@ fn start_password_watcher(app: AppHandle) {
 #[cfg(target_os = "macos")]
 mod macos_password {
     use std::{ffi::c_void, ptr::null, thread, time::Duration};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tauri::{AppHandle, Emitter};
 
     type CfRef = *const c_void;
+    static PASSWORD_FOCUSED: AtomicBool = AtomicBool::new(false);
 
     #[link(name = "Carbon", kind = "framework")]
     extern "C" {
         fn IsSecureEventInputEnabled() -> u8;
+    }
+
+    pub(super) fn active() -> bool {
+        PASSWORD_FOCUSED.load(Ordering::Relaxed) || unsafe { IsSecureEventInputEnabled() != 0 }
     }
 
     #[link(name = "ApplicationServices", kind = "framework")]
@@ -758,12 +764,18 @@ mod macos_password {
                     }
                     probe.as_ref().is_some_and(FocusProbe::detects_password)
                 });
+                PASSWORD_FOCUSED.store(active, Ordering::Relaxed);
                 if active != previous && app.emit("privacy-mode", active).is_ok() {
                     previous = active;
                 }
             }
         });
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_password_active() -> bool {
+    macos_password::active()
 }
 
 #[cfg(target_os = "macos")]
