@@ -1,13 +1,8 @@
 name: Release Windows
 
 on:
+  workflow_call:
   workflow_dispatch:
-    inputs:
-      publish:
-        description: 'Publish the verified installer to the website and GitHub Release'
-        type: boolean
-        required: true
-        default: false
   push:
     branches: ['codex/release-v*']
 
@@ -35,7 +30,7 @@ jobs:
       - name: Build and verify Windows installer
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -notmatch '^codex/release-v([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Invalid release branch.' }
+          if ($env:GITHUB_REF_NAME -notmatch '^(?:codex/release-v|publish-v)([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Invalid release ref.' }
           $version = $Matches[1]
           if ((Get-Content package.json -Raw | ConvertFrom-Json).version -ne $version) { throw 'Package version and branch disagree.' }
           npm run tauri -- build --bundles nsis
@@ -66,45 +61,3 @@ jobs:
             yaya-pet-v*-windows-x64-setup.exe
             SHA256SUMS.txt
           if-no-files-found: error
-
-  publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          name: yaya-windows-x64
-          path: dist-release
-      - name: Publish the same installer on the website and GitHub
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          (cd dist-release && sha256sum --check SHA256SUMS.txt)
-          version="${GITHUB_REF_NAME#codex/release-v}"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          filename="yaya-pet-v$version-windows-x64-setup.exe"
-          sha=$(cut -d " " -f 1 dist-release/SHA256SUMS.txt)
-          git fetch origin main
-          git merge-base --is-ancestor origin/main HEAD
-          cp "dist-release/$filename" public/downloads/yaya-pet-windows-x64-setup.exe
-          sed -i -E "s/(filename=\")yaya-pet-v[0-9.]+-windows-x64-setup\.exe/\1$filename/" public/_headers
-          grep -Fq "filename=\"$filename\"" public/_headers
-          jq -n --arg version "$version" --arg sha256 "$sha" '{version: $version, sha256: $sha256}' > public/downloads/windows-x64.json
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- public/_headers public/downloads/yaya-pet-windows-x64-setup.exe public/downloads/windows-x64.json
-          git commit -m "Publish the Windows x64 v$version installer"
-          release_commit=$(git rev-parse HEAD)
-          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
-          awk -v title="## v$version" '$0==title{enabled=1;next} /^## /&&enabled{exit} enabled' CHANGELOG.md > dist-release/notes.md
-          gh release create "v$version" "dist-release/$filename" dist-release/SHA256SUMS.txt \
-            --draft --target "$release_commit" --title "鸦鸦桌宠 v$version" --notes-file dist-release/notes.md
-          git push origin HEAD:refs/heads/main
-          gh release edit "v$version" --draft=false --latest

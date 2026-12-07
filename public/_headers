@@ -10,3 +10,6 @@
 
 /downloads/macos.json
   Cache-Control: no-store
+
+/downloads/yaya-pet-macos-universal.dmg
+  Cache-Control: no-cache

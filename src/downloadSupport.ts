@@ -7,7 +7,7 @@ export type DownloadDevice = {
 };
 
 export type DownloadSupport =
-  | { supported: true; installer: 'windows-x64' }
+  | { supported: true; installer: 'windows-x64' | 'macos-universal' }
   | { supported: false; title: string; message: string };
 
 const webAlternative = '你可以继续在当前网页体验鸦鸦。';
@@ -20,10 +20,10 @@ export function detectDownloadSupport(device: DownloadDevice): DownloadSupport {
   });
 
   if (device.mobile || /android|iphone|ipad|ipod/.test(ua)) {
-    return unsupported('当前设备无需安装', '目前只提供 Windows x64 电脑版安装包。');
+    return unsupported('当前设备无需安装', '电脑版安装包适用于 Windows x64 和 Mac。');
   }
   if (platform.startsWith('mac') || /macintosh|mac os x/.test(ua)) {
-    return unsupported('Mac 版尚未发布', '目前只提供 Windows x64 电脑版安装包。');
+    return { supported: true, installer: 'macos-universal' };
   }
   if (platform.startsWith('win') || /windows/.test(ua)) {
     const architecture = device.architecture?.toLowerCase() ?? '';
@@ -37,9 +37,9 @@ export function detectDownloadSupport(device: DownloadDevice): DownloadSupport {
     if ((architecture === 'x86' && bitness === '64') || /win64|x64|wow64/.test(ua)) {
       return { supported: true, installer: 'windows-x64' };
     }
-    return unsupported('无法确认电脑架构', '为避免下载不匹配的安装包，已停止下载。当前仅提供 Windows x64 版。');
+    return unsupported('无法确认电脑架构', 'Windows 安装包需要 x64 电脑。');
   }
-  return unsupported('当前系统暂无安装包', '目前只提供 Windows x64 电脑版安装包。');
+  return unsupported('当前系统暂无安装包', '电脑版安装包适用于 Windows x64 和 Mac。');
 }
 
 type UserAgentData = {

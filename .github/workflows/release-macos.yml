@@ -1,6 +1,7 @@
 name: Release macOS
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: ['codex/release-v*', 'codex/macos-test-v*']
@@ -46,8 +47,10 @@ jobs:
           mkdir -p dmg_staging
           cp -R "$app_path" dmg_staging/
           ln -s /Applications dmg_staging/Applications
+          cp 'scripts/鸦鸦桌宠安装教程.txt' dmg_staging/
           dmg_name="yaya-pet-v${version}-macos-universal.dmg"
           hdiutil create -volname "鸦鸦桌宠" -srcfolder dmg_staging -ov -format UDZO "$dmg_name"
+          hdiutil verify "$dmg_name"
           shasum -a 256 "$dmg_name" > SHA256SUMS-macos.txt
       - name: Sign Mac application update
         if: vars.YAYA_MACOS_UPDATER_PUBLIC_KEY != ''

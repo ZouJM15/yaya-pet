@@ -2438,9 +2438,10 @@ class MephistoApp {
       downloadDialog.showModal();
     });
     const support = await supportPromise;
-    if (!support.supported && support.title === 'Mac 版尚未发布') {
-      this.querySelector('.web-download-title')!.textContent = support.title;
-      downloadLink.textContent = '查看说明';
+    if (support.supported && support.installer === 'macos-universal') {
+      this.querySelector('.web-download-title')!.textContent = '下载 Mac 版';
+      downloadLink.href = '/downloads/yaya-pet-macos-universal.dmg';
+      downloadLink.textContent = `下载 Mac 通用版 v${APP_VERSION}`;
     }
     const viewEl = this.getElementById('web-views');
     const downloadEl = this.getElementById('web-downloads');
