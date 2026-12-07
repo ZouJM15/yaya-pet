@@ -1,4 +1,4 @@
-import packageInfo from '../../package.json' with { type: 'json' };
+import packageInfo from '../../package.json';
 
 const installers = new Set([
   '/downloads/yaya-pet-windows-x64-setup.exe',

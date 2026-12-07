@@ -2,7 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { onRequestGet, onRequestPost } from '../functions/api/stats.js';
 import { onRequestGet as onDownload } from '../functions/api/download.js';
-import { onRequest as onDownloadFile } from '../functions/downloads/_middleware.js';
+import { readFile } from 'node:fs/promises';
+
+// Pages bundles JSON imports. Supply that same package data when running in Node.
+const middleware = await readFile(new URL('../functions/downloads/_middleware.js', import.meta.url), 'utf8');
+const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const middlewareSource = middleware.replace(
+  "import packageInfo from '../../package.json';",
+  `const packageInfo = ${JSON.stringify(packageInfo)};`,
+);
+const { onRequest: onDownloadFile } = await import(
+  `data:text/javascript;base64,${Buffer.from(middlewareSource).toString('base64')}`
+);
 
 test('view counter increments once per accepted request', async () => {
   let views = 0;
