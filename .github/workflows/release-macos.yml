@@ -83,7 +83,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$dmg"
           ditto "$mount_point/鸦鸦桌宠.app" "$installed_app"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$installed_app/Contents/Info.plist")
-          "$installed_app/Contents/MacOS/$executable" > "$diagnostics/cold-start-stdout.log" 2>&1 &
+          RUST_BACKTRACE=1 "$installed_app/Contents/MacOS/$executable" > "$diagnostics/cold-start-stdout.log" 2>&1 &
           app_pid=$!
           sleep 15
           if ! kill -0 "$app_pid" 2>/dev/null; then
