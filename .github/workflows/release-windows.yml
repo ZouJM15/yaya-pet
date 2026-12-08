@@ -4,7 +4,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: ['codex/release-v*']
+    branches: ['codex/release-v*', 'gemini/macos-test-v*-testyaya']
 
 concurrency:
   group: windows-release
@@ -30,9 +30,10 @@ jobs:
       - name: Build and verify Windows installer
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -notmatch '^(?:codex/release-v|publish-v)([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Invalid release ref.' }
+          if ($env:GITHUB_REF_NAME -notmatch '^(?:codex/release-v|publish-v|gemini/macos-test-v)([0-9]+\.[0-9]+\.[0-9]+)(?:-testyaya)?$') { throw 'Invalid release ref.' }
           $version = $Matches[1]
           if ((Get-Content package.json -Raw | ConvertFrom-Json).version -ne $version) { throw 'Package version and branch disagree.' }
+          Remove-Item -Recurse -Force public/downloads -ErrorAction SilentlyContinue
           npm run tauri -- build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installer = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter "*_${version}_x64-setup.exe")
