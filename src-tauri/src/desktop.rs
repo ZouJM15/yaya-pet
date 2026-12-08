@@ -1,15 +1,24 @@
 use tauri::{menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent}, AppHandle, Emitter, Manager};
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 #[cfg(windows)]
 use windows::Win32::Foundation::{POINT, RECT};
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 static EDGE_DOCK_SIDE: AtomicU8 = AtomicU8::new(0);
 
+#[cfg(target_os = "macos")]
+static MACOS_TOPMOST: AtomicBool = AtomicBool::new(true);
+#[cfg(target_os = "macos")]
+static MACOS_YIELD_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+static MACOS_VISIBILITY_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+#[cfg(target_os = "macos")]
+static MACOS_LAST_SHOW: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
 pub fn set_edge_dock(side: &str) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let code = match side {
             "left" => 1,
@@ -18,13 +27,13 @@ pub fn set_edge_dock(side: &str) {
         };
         EDGE_DOCK_SIDE.store(code, Ordering::Relaxed);
     }
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let _ = side;
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn is_interactive_hit(side: u8, rx: f64, ry: f64) -> bool {
     match side {
         1 => (0.0..=0.42).contains(&rx) && (0.14..=0.88).contains(&ry),
@@ -451,6 +460,34 @@ pub fn password_mask_active(_: &PasswordDetector) -> bool {
 }
 
 pub fn show(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(mut last) = MACOS_LAST_SHOW.lock() {
+            if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(300)) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_skip_taskbar(true);
+            let _ = window.set_ignore_cursor_events(false);
+            let _ = window.unminimize();
+            let _ = window.show();
+            let w = window.clone();
+            let topmost = MACOS_TOPMOST.load(Ordering::Relaxed);
+            let yield_fs = MACOS_YIELD_FULLSCREEN.load(Ordering::Relaxed);
+            let _ = window.run_on_main_thread(move || {
+                configure_macos_pet_window(&w, topmost, yield_fs);
+                macos_order_front_regardless(&w);
+            });
+            if let Some(item) = MACOS_VISIBILITY_ITEM.get() {
+                let _ = item.set_text("隐藏鸦鸦");
+            }
+            let _ = app.emit("desktop-visibility", true);
+        }
+        return;
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_skip_taskbar(true);
         let _ = window.set_ignore_cursor_events(false);
@@ -461,8 +498,49 @@ pub fn show(app: &AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
+fn macos_order_front_regardless(window: &tauri::WebviewWindow) {
+    use objc::{msg_send, sel, sel_impl};
+    let Ok(raw) = window.ns_window() else { return };
+    let native = raw.cast::<objc::runtime::Object>();
+    unsafe {
+        let _: () = msg_send![native, orderFrontRegardless];
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn disable_macos_app_nap() {
+    use objc::{class, msg_send, sel, sel_impl};
+    use std::ffi::CString;
+
+    // NSActivityUserInitiatedAllowingIdleSystemSleep: keeps real-time animation & input responsive when unfocused.
+    const NS_ACTIVITY_USER_INITIATED_ALLOWING_IDLE_SYSTEM_SLEEP: u64 = 0x00FF_FFFF;
+    unsafe {
+        let process_info: *mut objc::runtime::Object = msg_send![class!(NSProcessInfo), processInfo];
+        if process_info.is_null() {
+            return;
+        }
+        let reason_c = CString::new("Keep Yaya Pet responsive to global input").unwrap();
+        let reason: *mut objc::runtime::Object = msg_send![class!(NSString), stringWithUTF8String: reason_c.as_ptr()];
+        if reason.is_null() {
+            return;
+        }
+        let activity: *mut objc::runtime::Object = msg_send![
+            process_info,
+            beginActivityWithOptions: NS_ACTIVITY_USER_INITIATED_ALLOWING_IDLE_SYSTEM_SLEEP
+            reason: reason
+        ];
+        if !activity.is_null() {
+            let _: *mut objc::runtime::Object = msg_send![activity, retain];
+            crate::logger::log("INFO", "macOS App Nap disabled for real-time input");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn configure_macos_pet_window(window: &tauri::WebviewWindow, topmost: bool, yield_fullscreen: bool) {
     use objc::{msg_send, sel, sel_impl};
+    MACOS_TOPMOST.store(topmost, Ordering::Relaxed);
+    MACOS_YIELD_FULLSCREEN.store(yield_fullscreen, Ordering::Relaxed);
 
     const JOIN_ALL_SPACES: usize = 1 << 0;
     const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
@@ -502,6 +580,8 @@ pub(crate) fn configure_macos_pet_window(window: &tauri::WebviewWindow, topmost:
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let is_visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
     let visibility_item = MenuItem::with_id(app, "toggle_visibility", if is_visible { "隐藏鸦鸦" } else { "显示鸦鸦" }, true, None::<&str>)?;
+    #[cfg(target_os = "macos")]
+    let _ = MACOS_VISIBILITY_ITEM.set(visibility_item.clone());
     let settings = MenuItem::with_id(app, "settings", "打开设置", true, None::<&str>)?;
     let reset = MenuItem::with_id(app, "reset", "找回屏幕中央", true, None::<&str>)?;
     let logs = MenuItem::with_id(app, "logs", "打开诊断日志", true, None::<&str>)?;
@@ -685,15 +765,21 @@ mod macos_password {
         PASSWORD_FOCUSED.load(Ordering::Relaxed) || unsafe { IsSecureEventInputEnabled() != 0 }
     }
 
-    pub(super) fn log_input_permissions() {
+    pub(super) fn ensure_input_permissions() {
         #[link(name = "CoreGraphics", kind = "framework")]
         extern "C" {
             fn CGPreflightListenEventAccess() -> bool;
+            fn CGRequestListenEventAccess() -> bool;
         }
 
         let accessibility = if unsafe { AXIsProcessTrusted() } { "granted" } else { "denied" };
         let input_monitoring = if objc2::available!(macos = 10.15) {
-            if unsafe { CGPreflightListenEventAccess() } { "granted" } else { "denied" }
+            if unsafe { CGPreflightListenEventAccess() } {
+                "granted"
+            } else {
+                let _ = unsafe { CGRequestListenEventAccess() };
+                "requested"
+            }
         } else {
             "unavailable"
         };
@@ -801,8 +887,8 @@ pub(crate) fn macos_password_active() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn log_macos_input_permissions() {
-    macos_password::log_input_permissions();
+pub(crate) fn ensure_macos_input_permissions() {
+    macos_password::ensure_input_permissions();
 }
 
 #[cfg(target_os = "macos")]
@@ -864,7 +950,69 @@ fn start_hit_test_loop(app: AppHandle) {
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn start_hit_test_loop(app: AppHandle) {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Point { x: f64, y: f64 }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventCreate(source: *const c_void) -> *const c_void;
+        fn CGEventGetLocation(event: *const c_void) -> Point;
+        fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(value: *const c_void);
+    }
+
+    const K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE: i32 = 0;
+    const K_CG_MOUSE_BUTTON_LEFT: u32 = 0;
+
+    std::thread::spawn(move || {
+        let mut last_ignore: Option<bool> = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let Some(window) = app.get_webview_window("main") else {
+                continue;
+            };
+            if !window.is_visible().unwrap_or(false) {
+                last_ignore = None;
+                continue;
+            }
+            let (Ok(pos), Ok(size), Ok(scale)) = (window.outer_position(), window.outer_size(), window.scale_factor()) else {
+                continue;
+            };
+            let pt = unsafe {
+                let event = CGEventCreate(std::ptr::null());
+                if event.is_null() { continue; }
+                let loc = CGEventGetLocation(event);
+                CFRelease(event);
+                loc
+            };
+            let wx = pos.x as f64 / scale;
+            let wy = pos.y as f64 / scale;
+            let ww = (size.width as f64 / scale).max(1.0);
+            let wh = (size.height as f64 / scale).max(1.0);
+            let rx = (pt.x - wx) / ww;
+            let ry = (pt.y - wy) / wh;
+            let lbtn_down = unsafe {
+                CGEventSourceButtonState(K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE, K_CG_MOUSE_BUTTON_LEFT)
+            };
+            let over_interactive = is_interactive_hit(EDGE_DOCK_SIDE.load(Ordering::Relaxed), rx, ry);
+            let ignore = !over_interactive && !(lbtn_down && last_ignore == Some(false));
+            if last_ignore != Some(ignore) {
+                if window.set_ignore_cursor_events(ignore).is_ok() {
+                    last_ignore = Some(ignore);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 fn start_hit_test_loop(_: AppHandle) {}
 
 #[cfg(all(test, windows))]

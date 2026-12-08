@@ -129,59 +129,64 @@ extern "C" fn on_value(context: *mut c_void, result: i32, _: CfRef, value: CfRef
     }
 }
 
-pub fn start(sender: Sender<(EventType, bool)>) {
+pub fn start(mut sender: Sender<(EventType, bool)>) {
     thread::spawn(move || unsafe {
         // Match keyboard devices only. Open read-only without seizing any device.
         let xml = br#"<plist version="1.0"><dict><key>DeviceUsagePage</key><integer>1</integer><key>DeviceUsage</key><integer>6</integer></dict></plist>"#;
-        let data = CFDataCreate(null(), xml.as_ptr(), xml.len() as isize);
-        if data.is_null() {
-            return;
-        }
-        let matching = CFPropertyListCreateWithData(
-            null(),
-            data,
-            0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        );
-        CFRelease(data);
-        if matching.is_null() {
-            super::logger::log("WARN", "macOS HID keyboard matching could not be created");
-            return;
-        }
-        let manager = IOHIDManagerCreate(null(), 0);
-        if manager.is_null() {
-            CFRelease(matching);
-            super::logger::log("WARN", "macOS HID keyboard manager could not be created");
-            return;
-        }
-        IOHIDManagerSetDeviceMatching(manager, matching);
-        CFRelease(matching);
-        let mut sender = sender;
-        let context = (&mut sender as *mut Sender<(EventType, bool)>).cast();
-        let run_loop = CFRunLoopGetCurrent();
-        let mode = kCFRunLoopDefaultMode;
-        IOHIDManagerRegisterInputValueCallback(manager, Some(on_value), context);
-        IOHIDManagerScheduleWithRunLoop(manager, run_loop, mode);
-        let status = IOHIDManagerOpen(manager, 0);
-        if status == 0 {
-            super::logger::log("INFO", "macOS HID keyboard fallback opened");
-            CFRunLoopRun();
-        } else {
-            const NOT_PERMITTED: i32 = 0xe000_02e2_u32 as i32;
-            let detail = if status == NOT_PERMITTED {
-                " (kIOReturnNotPermitted: macOS denied access)"
-            } else {
-                ""
-            };
-            super::logger::log(
-                "WARN",
-                &format!("macOS HID keyboard fallback failed to open: {status:#x}{detail}"),
+        let mut logged_failure = false;
+        loop {
+            let data = CFDataCreate(null(), xml.as_ptr(), xml.len() as isize);
+            if data.is_null() {
+                return;
+            }
+            let matching = CFPropertyListCreateWithData(
+                null(),
+                data,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
             );
+            CFRelease(data);
+            if matching.is_null() {
+                super::logger::log("WARN", "macOS HID keyboard matching could not be created");
+                return;
+            }
+            let manager = IOHIDManagerCreate(null(), 0);
+            if manager.is_null() {
+                CFRelease(matching);
+                super::logger::log("WARN", "macOS HID keyboard manager could not be created");
+                return;
+            }
+            IOHIDManagerSetDeviceMatching(manager, matching);
+            CFRelease(matching);
+            let context = (&mut sender as *mut Sender<(EventType, bool)>).cast();
+            let run_loop = CFRunLoopGetCurrent();
+            let mode = kCFRunLoopDefaultMode;
+            IOHIDManagerRegisterInputValueCallback(manager, Some(on_value), context);
+            IOHIDManagerScheduleWithRunLoop(manager, run_loop, mode);
+            let status = IOHIDManagerOpen(manager, 0);
+            if status == 0 {
+                logged_failure = false;
+                super::logger::log("INFO", "macOS HID keyboard fallback opened");
+                CFRunLoopRun();
+            } else if !logged_failure {
+                logged_failure = true;
+                const NOT_PERMITTED: i32 = 0xe000_02e2_u32 as i32;
+                let detail = if status == NOT_PERMITTED {
+                    " (kIOReturnNotPermitted: macOS denied access; will retry automatically once granted)"
+                } else {
+                    ""
+                };
+                super::logger::log(
+                    "WARN",
+                    &format!("macOS HID keyboard fallback failed to open: {status:#x}{detail}"),
+                );
+            }
+            IOHIDManagerRegisterInputValueCallback(manager, None, std::ptr::null_mut());
+            IOHIDManagerUnscheduleFromRunLoop(manager, run_loop, mode);
+            IOHIDManagerClose(manager, 0);
+            CFRelease(manager);
+            thread::sleep(std::time::Duration::from_secs(3));
         }
-        IOHIDManagerRegisterInputValueCallback(manager, None, std::ptr::null_mut());
-        IOHIDManagerUnscheduleFromRunLoop(manager, run_loop, mode);
-        IOHIDManagerClose(manager, 0);
-        CFRelease(manager);
     });
 }
