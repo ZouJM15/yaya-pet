@@ -337,10 +337,11 @@ class MephistoApp {
 
           <section class="web-download" id="web-download">
             <div class="web-download-copy">
-              <h2 class="web-download-title">下载 Windows 版</h2>
+              <h2 class="web-download-title">下载桌面版</h2>
             </div>
             <div class="web-download-acts">
-              <a class="web-dl" id="web-download-link" aria-disabled="true"><span>即将发布</span></a>
+              <a class="web-dl" id="web-download-link" href="/downloads/yaya-pet-windows-x64-setup.exe">下载 Windows x64 版</a>
+              <a class="web-dl" id="web-download-mac-link" href="/downloads/yaya-pet-macos-universal.dmg">下载 Mac 通用版</a>
             </div>
           </section>
           </div>
@@ -2417,31 +2418,23 @@ class MephistoApp {
 
   private async loadWebStats(): Promise<void> {
     const downloadLink = this.getElementById('web-download-link') as HTMLAnchorElement;
+    const downloadMacLink = this.getElementById('web-download-mac-link') as HTMLAnchorElement | null;
     const downloadDialog = this.getElementById('web-download-dialog') as HTMLDialogElement;
     const supportPromise = detectCurrentDownloadSupport();
-    const devMode = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true;
-    downloadLink.href = devMode
-      ? '/downloads/yaya-pet-windows-x64-setup.exe'
-      : '/api/download';
+    downloadLink.href = '/downloads/yaya-pet-windows-x64-setup.exe';
     downloadLink.removeAttribute('aria-disabled');
     downloadLink.textContent = `下载 Windows x64 版 v${APP_VERSION}`;
+    if (downloadMacLink) {
+      downloadMacLink.href = '/downloads/yaya-pet-macos-universal.dmg';
+      downloadMacLink.removeAttribute('aria-disabled');
+      downloadMacLink.textContent = `下载 Mac 通用版 v${APP_VERSION}`;
+    }
     this.getElementById('web-download-dialog-close')?.addEventListener('click', () => downloadDialog.close());
-    downloadLink.addEventListener('click', async (event) => {
-      event.preventDefault();
-      const support = await supportPromise;
-      if (support.supported) {
-        window.location.assign(downloadLink.href);
-        return;
-      }
-      this.getElementById('web-download-dialog-title')!.textContent = support.title;
-      this.getElementById('web-download-dialog-message')!.textContent = support.message;
-      downloadDialog.showModal();
-    });
     const support = await supportPromise;
-    if (support.supported && support.installer === 'macos-universal') {
-      this.querySelector('.web-download-title')!.textContent = '下载 Mac 版';
-      downloadLink.href = devMode ? '/downloads/yaya-pet-macos-universal.dmg' : '/api/download';
-      downloadLink.textContent = `下载 Mac 通用版 v${APP_VERSION}`;
+    if (support.supported && support.installer === 'windows-x64') {
+      downloadLink.textContent = `下载 Windows x64 版 v${APP_VERSION}（当前设备）`;
+    } else if (support.supported && support.installer === 'macos-universal' && downloadMacLink) {
+      downloadMacLink.textContent = `下载 Mac 通用版 v${APP_VERSION}（当前设备）`;
     }
     const viewEl = this.getElementById('web-views');
     const downloadEl = this.getElementById('web-downloads');
