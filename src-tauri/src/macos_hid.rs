@@ -1,5 +1,5 @@
 use rdev::{EventType, Key};
-use std::{ffi::c_void, ptr::null, sync::mpsc::Sender, thread};
+use std::{ffi::c_void, ptr::null, sync::mpsc::SyncSender, thread};
 
 type CfRef = *const c_void;
 type Callback = extern "C" fn(*mut c_void, i32, CfRef, CfRef);
@@ -124,12 +124,12 @@ extern "C" fn on_value(context: *mut c_void, result: i32, _: CfRef, value: CfRef
             } else {
                 EventType::KeyRelease(key)
             };
-            let _ = (*context.cast::<Sender<(EventType, bool)>>()).send((event, false));
+            let _ = (*context.cast::<SyncSender<(EventType, bool)>>()).try_send((event, false));
         }
     }
 }
 
-pub fn start(mut sender: Sender<(EventType, bool)>) {
+pub fn start(mut sender: SyncSender<(EventType, bool)>) {
     thread::spawn(move || unsafe {
         // Match keyboard devices only. Open read-only without seizing any device.
         let xml = br#"<plist version="1.0"><dict><key>DeviceUsagePage</key><integer>1</integer><key>DeviceUsage</key><integer>6</integer></dict></plist>"#;
@@ -159,7 +159,7 @@ pub fn start(mut sender: Sender<(EventType, bool)>) {
             }
             IOHIDManagerSetDeviceMatching(manager, matching);
             CFRelease(matching);
-            let context = (&mut sender as *mut Sender<(EventType, bool)>).cast();
+            let context = (&mut sender as *mut SyncSender<(EventType, bool)>).cast();
             let run_loop = CFRunLoopGetCurrent();
             let mode = kCFRunLoopDefaultMode;
             IOHIDManagerRegisterInputValueCallback(manager, Some(on_value), context);
