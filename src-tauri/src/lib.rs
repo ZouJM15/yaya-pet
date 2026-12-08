@@ -356,7 +356,7 @@ fn macos_cursor_position() -> Option<(f64, f64)> {
 
 fn start_global_input_listener(app: AppHandle) {
     thread::spawn(move || {
-        let (sender, receiver) = std::sync::mpsc::channel::<(EventType, bool)>();
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<(EventType, bool)>(64);
         #[cfg(target_os = "macos")]
         {
             desktop::ensure_macos_input_permissions();
@@ -372,7 +372,7 @@ fn start_global_input_listener(app: AppHandle) {
                     let Some((x, y)) = macos_cursor_position() else { continue };
                     if previous != Some((x, y)) {
                         previous = Some((x, y));
-                        if cursor_sender.send((EventType::MouseMove { x, y }, false)).is_err() {
+                        if matches!(cursor_sender.try_send((EventType::MouseMove { x, y }, false)), Err(std::sync::mpsc::TrySendError::Disconnected(_))) {
                             break;
                         }
                     }
@@ -392,7 +392,7 @@ fn start_global_input_listener(app: AppHandle) {
                     }
                     // The OS input hook must return immediately. Window queries and
                     // JavaScript delivery belong on this worker's receiver thread.
-                    let _ = sender.send((event.event_type, true));
+                    let _ = sender.try_send((event.event_type, true));
                 });
                 INPUT_READY.store(false, Ordering::Relaxed);
                 let _ = status_app.emit("input-status", false);
@@ -412,7 +412,7 @@ fn start_global_input_listener(app: AppHandle) {
                             if last_motion.elapsed() < Duration::from_millis(25) { return; }
                             last_motion = Instant::now();
                         }
-                        let _ = tap_sender.send((event.event_type, true));
+                        let _ = tap_sender.try_send((event.event_type, true));
                     });
                     if !logged_failure {
                         logged_failure = true;
@@ -429,6 +429,7 @@ fn start_global_input_listener(app: AppHandle) {
         let mut last_unknown_log = Instant::now() - Duration::from_secs(30);
         let password_detector = desktop::PasswordDetector::new();
         let mut password_focused = false;
+        let mut pressed_keys = std::collections::HashSet::<Key>::new();
         #[cfg(target_os = "macos")]
         let mut last_tap_motion = None::<Instant>;
         #[cfg(target_os = "macos")]
@@ -486,12 +487,16 @@ fn start_global_input_listener(app: AppHandle) {
                     }
                     continue;
                 }
+                if !pressed_keys.insert(key) { continue; }
                 let focused = desktop::password_mask_active(&password_detector);
                 if focused != password_focused {
                     password_focused = focused;
                     let _ = app.emit("privacy-mode", focused);
                 }
-                if focused { continue; }
+                if focused {
+                    pressed_keys.clear();
+                    continue;
+                }
                 let payload = KeyEventPayload {
                     key: format!("{:?}", key),
                     zone: classify_key(&key),
@@ -503,6 +508,7 @@ fn start_global_input_listener(app: AppHandle) {
                 if matches!(key, Key::Unknown(_)) {
                     continue;
                 }
+                pressed_keys.remove(&key);
                 let focused = desktop::password_mask_active(&password_detector);
                 if focused != password_focused {
                     password_focused = focused;

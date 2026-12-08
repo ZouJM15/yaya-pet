@@ -680,11 +680,14 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Should the bird be hiding its eyes right now? Single entry point for both the watcher thread and
-/// the global-input worker, so a click-away decision is never undone by the next keystroke check.
 #[cfg(windows)]
-pub fn password_mask_active(detector: &PasswordDetector) -> bool {
-    detector.focused().is_some() && !PASSWORD_RELEASED_BY_CLICK.load(Ordering::Relaxed)
+static PASSWORD_MASK_CACHED: AtomicBool = AtomicBool::new(false);
+
+/// Should the bird be hiding its eyes right now? Reads the cached state updated by
+/// `start_password_watcher` so the keystroke thread never blocks on cross-process UIA IPC.
+#[cfg(windows)]
+pub fn password_mask_active(_: &PasswordDetector) -> bool {
+    PASSWORD_MASK_CACHED.load(Ordering::Relaxed)
 }
 
 /// Is `pt` inside `rect`? An empty/absent rect is treated as "yes", so a provider that cannot
@@ -737,6 +740,7 @@ fn start_password_watcher(app: AppHandle) {
                 PASSWORD_RELEASED_BY_CLICK.store(false, Ordering::Relaxed);
             }
 
+            PASSWORD_MASK_CACHED.store(password, Ordering::Relaxed);
             if password != previous {
                 previous = password;
                 #[cfg(debug_assertions)]

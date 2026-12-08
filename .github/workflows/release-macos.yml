@@ -40,6 +40,7 @@ jobs:
             test -n "$YAYA_MACOS_UPDATER_PUBLIC_KEY"
           fi
           version=$(node -p "require('./package.json').version")
+          rm -rf public/downloads
           npm run tauri -- build --target universal-apple-darwin --bundles app --config src-tauri/tauri.macos.conf.json
           app_path="src-tauri/target/universal-apple-darwin/release/bundle/macos/鸦鸦桌宠.app"
           test -d "$app_path"
