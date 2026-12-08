@@ -8,7 +8,7 @@ const { isNewerVersion, APP_VERSION } = await import(
 );
 
 test('update comparison accepts a newer release and rejects older or equal tags', () => {
-  assert.equal(APP_VERSION, '1.1.0');
+  assert.equal(APP_VERSION, '1.1.1');
   assert.equal(isNewerVersion('v1.0.0', '0.1.0'), true);
   assert.equal(isNewerVersion('v1.1.0', '1.0.2'), true);
   assert.equal(isNewerVersion('v1.1.0'), false);
