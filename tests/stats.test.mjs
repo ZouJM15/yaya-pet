@@ -67,7 +67,7 @@ test('Windows and Mac installer links count once when the file is served', async
     const download = await onDownloadFile({ request, env, next: () => fileResponse });
     assert.equal(download.status, 200);
   }
-  assert.match(upstream.mock.calls[0].arguments[0], /releases\/download\/v1\.1\.0\/yaya-pet-v1\.1\.0-macos-universal\.dmg$/);
+  assert.match(upstream.mock.calls[0].arguments[0], /releases\/download\/v1\.1\.1\/yaya-pet-v1\.1\.1-macos-universal\.dmg$/);
   assert.equal(downloads, 2);
 });
 
