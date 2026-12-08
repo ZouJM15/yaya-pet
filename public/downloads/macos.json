@@ -1,0 +1,13 @@
+{
+  "version": "1.1.1",
+  "platforms": {
+    "darwin-aarch64": {
+      "url": "https://testyaya.jamiezou.cn/downloads/yaya-pet-v1.1.1-macos-universal.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUV1VjRnhVUDdPUFcrczVTalFNK29jdlNpYWx3aFdqc3phNEVzMjVOMHdZaml1NzMxUytvdWt1S0h3NHZrYm05WkRlTXhLMVAyQWdaTnE2RVJ5azlRa1lrT1NPRnNCdndvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzM4Mjg5CWZpbGU6eWF5YS1wZXQtdjEuMS4xLW1hY29zLXVuaXZlcnNhbC5hcHAudGFyLmd6CXZlcnNpb246MS4xLjEKaXBaUVJnUlIvUlBFdkdKK3gzVzRZMVZuQWdlcUJLbVpxeGI3VWRUb0t2MWRyZHBPVHNRakRRLzdXOFRwOGZRdS9OTFY3a2w3VmNNNzh4R0VrNUNvQmc9PQo="
+    },
+    "darwin-x86_64": {
+      "url": "https://testyaya.jamiezou.cn/downloads/yaya-pet-v1.1.1-macos-universal.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUV1VjRnhVUDdPUFcrczVTalFNK29jdlNpYWx3aFdqc3phNEVzMjVOMHdZaml1NzMxUytvdWt1S0h3NHZrYm05WkRlTXhLMVAyQWdaTnE2RVJ5azlRa1lrT1NPRnNCdndvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzM4Mjg5CWZpbGU6eWF5YS1wZXQtdjEuMS4xLW1hY29zLXVuaXZlcnNhbC5hcHAudGFyLmd6CXZlcnNpb246MS4xLjEKaXBaUVJnUlIvUlBFdkdKK3gzVzRZMVZuQWdlcUJLbVpxeGI3VWRUb0t2MWRyZHBPVHNRakRRLzdXOFRwOGZRdS9OTFY3a2w3VmNNNzh4R0VrNUNvQmc9PQo="
+    }
+  }
+}
