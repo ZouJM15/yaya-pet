@@ -582,18 +582,34 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             if macos_updater::enabled() {
-                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = macos_updater::check(&handle, false).await;
-                });
+                match app.handle().plugin(tauri_plugin_updater::Builder::new()
+                    .pubkey(macos_updater::public_key()).build()) {
+                    Ok(()) => {
+                        macos_updater::set_initialized();
+                        logger::log("INFO", "Mac updater initialized");
+                        let handle = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = macos_updater::check(&handle, false).await {
+                                logger::log("WARN", &format!("Mac update check failed: {error}"));
+                            }
+                        });
+                    }
+                    Err(error) => logger::log("WARN", &format!("Mac updater initialization failed: {error}")),
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if !macos_updater::enabled() {
+                logger::log("INFO", "Mac updater disabled: public key not configured");
             }
             desktop::setup(app)?;
             start_global_input_listener(app.handle().clone());
             #[cfg(windows)]
             tauri::async_runtime::spawn(async {
-                let _ = updater::check_windows_update(false).await;
+                if let Err(error) = updater::check_windows_update(false).await {
+                    logger::log("WARN", &format!("Windows update check failed: {error}"));
+                }
             });
+            logger::log("INFO", "App setup completed");
             Ok(())
         })
         .build(tauri::generate_context!());

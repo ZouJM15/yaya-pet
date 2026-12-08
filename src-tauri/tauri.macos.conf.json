@@ -1,0 +1,8 @@
+{
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": ["https://yaya.jamiezou.cn/downloads/macos.json"]
+    }
+  }
+}
