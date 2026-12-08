@@ -4,7 +4,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: ['codex/release-v*', 'codex/macos-test-v*']
+    branches: ['codex/release-v*', 'codex/macos-test-v*', 'gemini/macos-test-v*']
 
 concurrency:
   group: macos-release
@@ -36,7 +36,7 @@ jobs:
           YAYA_MACOS_UPDATER_PUBLIC_KEY: ${{ vars.YAYA_MACOS_UPDATER_PUBLIC_KEY }}
         run: |
           node -e "const c=require('./src-tauri/tauri.macos.conf.json').plugins?.updater; if (!c || typeof c.pubkey !== 'string' || !Array.isArray(c.endpoints) || !c.endpoints.includes('https://yaya.jamiezou.cn/downloads/macos.json')) process.exit(1)"
-          if [[ "$GITHUB_REF_NAME" == codex/macos-test-v* ]]; then
+          if [[ "$GITHUB_REF_NAME" == codex/macos-test-v* || "$GITHUB_REF_NAME" == gemini/macos-test-v* ]]; then
             test -n "$YAYA_MACOS_UPDATER_PUBLIC_KEY"
           fi
           version=$(node -p "require('./package.json').version")
