@@ -2,7 +2,7 @@
   "plugins": {
     "updater": {
       "pubkey": "",
-      "endpoints": ["https://yaya.jamiezou.cn/downloads/macos.json"]
+      "endpoints": ["https://testyaya.jamiezou.cn/downloads/macos.json"]
     }
   }
 }

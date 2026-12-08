@@ -6,7 +6,7 @@ const PUBLIC_KEY: &str = match option_env!("YAYA_MACOS_UPDATER_PUBLIC_KEY") {
     Some(value) => value,
     None => "",
 };
-const ENDPOINT: &str = "https://yaya.jamiezou.cn/downloads/macos.json";
+const ENDPOINT: &str = "https://testyaya.jamiezou.cn/downloads/macos.json";
 const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 
 struct State {

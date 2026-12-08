@@ -35,7 +35,7 @@ jobs:
           MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
           YAYA_MACOS_UPDATER_PUBLIC_KEY: ${{ vars.YAYA_MACOS_UPDATER_PUBLIC_KEY }}
         run: |
-          node -e "const c=require('./src-tauri/tauri.macos.conf.json').plugins?.updater; if (!c || typeof c.pubkey !== 'string' || !Array.isArray(c.endpoints) || !c.endpoints.includes('https://yaya.jamiezou.cn/downloads/macos.json')) process.exit(1)"
+          node -e "const c=require('./src-tauri/tauri.macos.conf.json').plugins?.updater; if (!c || typeof c.pubkey !== 'string' || !Array.isArray(c.endpoints) || !c.endpoints.includes('https://testyaya.jamiezou.cn/downloads/macos.json')) process.exit(1)"
           if [[ "$GITHUB_REF_NAME" == codex/macos-test-v* || "$GITHUB_REF_NAME" == gemini/macos-test-v* ]]; then
             test -n "$YAYA_MACOS_UPDATER_PUBLIC_KEY"
           fi
@@ -123,7 +123,7 @@ jobs:
           brew install minisign
           minisign -Vm "$archive" -p "$RUNNER_TEMP/yaya-updater.pub" -x "$RUNNER_TEMP/yaya-updater.minisig"
           jq -n --arg version "$version" \
-            --arg url "https://yaya.jamiezou.cn/downloads/$archive" \
+            --arg url "https://testyaya.jamiezou.cn/downloads/$archive" \
             --rawfile signature "$archive.sig" \
             '{version:$version, platforms:{"darwin-aarch64":{url:$url,signature:($signature|rtrimstr("\n"))}, "darwin-x86_64":{url:$url,signature:($signature|rtrimstr("\n"))}}}' > macos.json
       - uses: actions/upload-artifact@v4
