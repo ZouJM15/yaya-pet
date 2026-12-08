@@ -359,7 +359,7 @@ fn start_global_input_listener(app: AppHandle) {
         let (sender, receiver) = std::sync::mpsc::channel::<(EventType, bool)>();
         #[cfg(target_os = "macos")]
         {
-            desktop::log_macos_input_permissions();
+            desktop::ensure_macos_input_permissions();
             macos_hid::start(sender.clone());
         }
         #[cfg(target_os = "macos")]
@@ -382,22 +382,47 @@ fn start_global_input_listener(app: AppHandle) {
         let status_app = app.clone();
         thread::spawn(move || {
             #[cfg(not(target_os = "macos"))]
-            INPUT_READY.store(true, Ordering::Relaxed);
-            let mut last_motion = Instant::now() - Duration::from_secs(1);
-            let result = listen(move |event: Event| {
-                if matches!(event.event_type, EventType::MouseMove { .. }) {
-                    if last_motion.elapsed() < Duration::from_millis(25) { return; }
-                    last_motion = Instant::now();
+            {
+                INPUT_READY.store(true, Ordering::Relaxed);
+                let mut last_motion = Instant::now() - Duration::from_secs(1);
+                let result = listen(move |event: Event| {
+                    if matches!(event.event_type, EventType::MouseMove { .. }) {
+                        if last_motion.elapsed() < Duration::from_millis(25) { return; }
+                        last_motion = Instant::now();
+                    }
+                    // The OS input hook must return immediately. Window queries and
+                    // JavaScript delivery belong on this worker's receiver thread.
+                    let _ = sender.send((event.event_type, true));
+                });
+                INPUT_READY.store(false, Ordering::Relaxed);
+                let _ = status_app.emit("input-status", false);
+                match result {
+                    Err(err) => logger::log("WARN", &format!("Global input listener failed: {err:?}")),
+                    Ok(()) => logger::log("WARN", "Global input listener stopped"),
                 }
-                // The OS input hook must return immediately. Window queries and
-                // JavaScript delivery belong on this worker's receiver thread.
-                let _ = sender.send((event.event_type, true));
-            });
-            INPUT_READY.store(false, Ordering::Relaxed);
-            let _ = status_app.emit("input-status", false);
-            match result {
-                Err(err) => logger::log("WARN", &format!("Global input listener failed: {err:?}")),
-                Ok(()) => logger::log("WARN", "Global input listener stopped"),
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let mut logged_failure = false;
+                loop {
+                    let tap_sender = sender.clone();
+                    let mut last_motion = Instant::now() - Duration::from_secs(1);
+                    let result = listen(move |event: Event| {
+                        if matches!(event.event_type, EventType::MouseMove { .. }) {
+                            if last_motion.elapsed() < Duration::from_millis(25) { return; }
+                            last_motion = Instant::now();
+                        }
+                        let _ = tap_sender.send((event.event_type, true));
+                    });
+                    if !logged_failure {
+                        logged_failure = true;
+                        match result {
+                            Err(err) => logger::log("WARN", &format!("macOS CGEventTap failed (will retry automatically): {err:?}")),
+                            Ok(()) => logger::log("WARN", "macOS CGEventTap stopped (will retry automatically)"),
+                        }
+                    }
+                    thread::sleep(Duration::from_secs(3));
+                }
             }
         });
         let mut last_mouse = Instant::now() - Duration::from_secs(1);
@@ -415,7 +440,9 @@ fn start_global_input_listener(app: AppHandle) {
         let _ = from_tap;
         #[cfg(target_os = "macos")]
         {
-            if from_tap && !INPUT_READY.swap(true, Ordering::Relaxed) {
+            if (from_tap || matches!(event_type, EventType::KeyPress(_) | EventType::KeyRelease(_)))
+                && !INPUT_READY.swap(true, Ordering::Relaxed)
+            {
                 logger::log("INFO", "macOS global input listener received its first event");
                 let _ = app.emit("input-status", true);
             }
@@ -579,6 +606,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                desktop::disable_macos_app_nap();
             }
             #[cfg(target_os = "macos")]
             if macos_updater::enabled() {
