@@ -35,8 +35,12 @@ jobs:
           MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
           YAYA_MACOS_UPDATER_PUBLIC_KEY: ${{ vars.YAYA_MACOS_UPDATER_PUBLIC_KEY }}
         run: |
+          node -e "const c=require('./src-tauri/tauri.macos.conf.json').plugins?.updater; if (!c || typeof c.pubkey !== 'string' || !Array.isArray(c.endpoints) || !c.endpoints.includes('https://yaya.jamiezou.cn/downloads/macos.json')) process.exit(1)"
+          if [[ "$GITHUB_REF_NAME" == codex/macos-test-v* ]]; then
+            test -n "$YAYA_MACOS_UPDATER_PUBLIC_KEY"
+          fi
           version=$(node -p "require('./package.json').version")
-          npm run tauri -- build --target universal-apple-darwin --bundles app
+          npm run tauri -- build --target universal-apple-darwin --bundles app --config src-tauri/tauri.macos.conf.json
           app_path="src-tauri/target/universal-apple-darwin/release/bundle/macos/鸦鸦桌宠.app"
           test -d "$app_path"
           bash scripts/macos-codesign.sh "$app_path"
@@ -52,16 +56,72 @@ jobs:
           hdiutil create -volname "鸦鸦桌宠" -srcfolder dmg_staging -ov -format UDZO "$dmg_name"
           hdiutil verify "$dmg_name"
           shasum -a 256 "$dmg_name" > SHA256SUMS-macos.txt
+      - name: Cold start installed app from DMG
+        env:
+          YAYA_MACOS_UPDATER_PUBLIC_KEY: ${{ vars.YAYA_MACOS_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          diagnostics="$RUNNER_TEMP/yaya-diagnostics"
+          mkdir -p "$diagnostics"
+          save_logs() {
+            local app_log="$HOME/Library/Logs/com.yaya.yayapet/yaya.log"
+            if [[ -f "$app_log" ]]; then cp "$app_log" "$diagnostics/yaya.log"; fi
+            if [[ -n "${app_pid:-}" ]] && kill -0 "$app_pid" 2>/dev/null; then
+              kill "$app_pid"
+              wait "$app_pid" || true
+            fi
+            if [[ -n "${mount_point:-}" ]]; then
+              hdiutil detach "$mount_point" >/dev/null 2>&1 || true
+            fi
+          }
+          trap save_logs EXIT
+          version=$(node -p "require('./package.json').version")
+          dmg="yaya-pet-v${version}-macos-universal.dmg"
+          mount_point="$RUNNER_TEMP/yaya-dmg"
+          installed_app="$RUNNER_TEMP/yaya-installed/鸦鸦桌宠.app"
+          mkdir -p "$mount_point" "$(dirname "$installed_app")"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$dmg"
+          ditto "$mount_point/鸦鸦桌宠.app" "$installed_app"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$installed_app/Contents/Info.plist")
+          "$installed_app/Contents/MacOS/$executable" > "$diagnostics/cold-start-stdout.log" 2>&1 &
+          app_pid=$!
+          sleep 15
+          if ! kill -0 "$app_pid" 2>/dev/null; then
+            cat "$diagnostics/cold-start-stdout.log"
+            exit 1
+          fi
+          app_log="$HOME/Library/Logs/com.yaya.yayapet/yaya.log"
+          test -f "$app_log"
+          grep -Fq "App setup completed" "$app_log"
+          if [[ -n "$YAYA_MACOS_UPDATER_PUBLIC_KEY" ]]; then
+            grep -Fq "Mac updater initialized" "$app_log"
+            if grep -Fq "Mac updater initialization failed" "$app_log"; then exit 1; fi
+          else
+            grep -Fq "Mac updater disabled: public key not configured" "$app_log"
+          fi
       - name: Sign Mac application update
         if: vars.YAYA_MACOS_UPDATER_PUBLIC_KEY != ''
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          YAYA_MACOS_UPDATER_PUBLIC_KEY: ${{ vars.YAYA_MACOS_UPDATER_PUBLIC_KEY }}
         run: |
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
           version=$(node -p "require('./package.json').version")
           archive="yaya-pet-v${version}-macos-universal.app.tar.gz"
           npm run tauri -- signer sign --app-version "$version" "$archive"
+          python3 - "$archive" <<'PY'
+          import base64, os, pathlib, sys
+          public_key = base64.b64decode(os.environ['YAYA_MACOS_UPDATER_PUBLIC_KEY'], validate=True)
+          signature = base64.b64decode(pathlib.Path(sys.argv[1] + '.sig').read_text().strip(), validate=True)
+          if not public_key.startswith(b'untrusted comment:') or not signature.startswith(b'untrusted comment:'):
+              raise SystemExit('Updater public key or signature has an unexpected format')
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          (temp / 'yaya-updater.pub').write_bytes(public_key)
+          (temp / 'yaya-updater.minisig').write_bytes(signature)
+          PY
+          brew install minisign
+          minisign -Vm "$archive" -p "$RUNNER_TEMP/yaya-updater.pub" -x "$RUNNER_TEMP/yaya-updater.minisig"
           jq -n --arg version "$version" \
             --arg url "https://yaya.jamiezou.cn/downloads/$archive" \
             --rawfile signature "$archive.sig" \
@@ -76,3 +136,10 @@ jobs:
             macos.json
             SHA256SUMS-macos.txt
           if-no-files-found: error
+      - name: Upload cold start diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yaya-macos-cold-start-diagnostics
+          path: ${{ runner.temp }}/yaya-diagnostics/
+          if-no-files-found: warn
