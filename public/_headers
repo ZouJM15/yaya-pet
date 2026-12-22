@@ -13,3 +13,7 @@
 
 /downloads/yaya-pet-macos-universal.dmg
   Cache-Control: no-cache
+
+/downloads/yaya-pet-v2.0.1-macos-universal.dmg
+  Cache-Control: no-cache
+  Content-Disposition: attachment; filename="yaya-pet-v2.0.1-macos-universal.dmg"
