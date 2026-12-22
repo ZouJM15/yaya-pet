@@ -1,13 +1,13 @@
 {
-  "version": "2.0.1",
+  "version": "2.0.2",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://testyaya.jamiezou.cn/downloads/yaya-pet-v2.0.1-macos-universal.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUV1VjRnhVUDdPUGUzVGdET0o2cVoyQzQ5aElwcTNVM3oyV0tGS2pmL2dGd3VCQUtvZUNaYUNXRmMzTlBFV2FFSW1ISTRmSjlZd3RiUndRdnJ6K2ZPT255Z2tIaUxBaGdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTU2Njc2CWZpbGU6eWF5YS1wZXQtdjIuMC4xLW1hY29zLXVuaXZlcnNhbC5hcHAudGFyLmd6CXZlcnNpb246Mi4wLjEKUmpWRUh6S3BZNFk4VVdEdG0weUJkTVdoM2J2NG1sNjhsWHErdlp4M1d6bHdXR0h0RTVyOGJVc2RMaDB6L0JqMU9NRE1TTnNuLzZDZUxxU1o0TUw2QWc9PQo="
+      "url": "https://testyaya.jamiezou.cn/downloads/yaya-pet-v2.0.2-macos-universal.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUV1VjRnhVUDdPUGNaTVd3S1l0a0RadWNHenZVdGMvcmVxR2N4YlB2cUp3ZDRyUE9aL1ZOZi8xQWc0Tkh0ZXVRZkNQd01pcHhVZkR1MXY4d0E1VUt5NUFkR3czaEtmRGdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTYyMjg1CWZpbGU6eWF5YS1wZXQtdjIuMC4yLW1hY29zLXVuaXZlcnNhbC5hcHAudGFyLmd6CXZlcnNpb246Mi4wLjIKcEhxK1Y4VTRrTjBoRXkzTmtBenVTeHl5Ni80TWRuRjBmazkzeHhhU0p0aTZiM2p6aWpoY1dldWMyK2hWeTB4N2dYakFQOUJqVThMdU5oenczVDNoQnc9PQo="
     },
     "darwin-x86_64": {
-      "url": "https://testyaya.jamiezou.cn/downloads/yaya-pet-v2.0.1-macos-universal.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUV1VjRnhVUDdPUGUzVGdET0o2cVoyQzQ5aElwcTNVM3oyV0tGS2pmL2dGd3VCQUtvZUNaYUNXRmMzTlBFV2FFSW1ISTRmSjlZd3RiUndRdnJ6K2ZPT255Z2tIaUxBaGdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTU2Njc2CWZpbGU6eWF5YS1wZXQtdjIuMC4xLW1hY29zLXVuaXZlcnNhbC5hcHAudGFyLmd6CXZlcnNpb246Mi4wLjEKUmpWRUh6S3BZNFk4VVdEdG0weUJkTVdoM2J2NG1sNjhsWHErdlp4M1d6bHdXR0h0RTVyOGJVc2RMaDB6L0JqMU9NRE1TTnNuLzZDZUxxU1o0TUw2QWc9PQo="
+      "url": "https://testyaya.jamiezou.cn/downloads/yaya-pet-v2.0.2-macos-universal.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUV1VjRnhVUDdPUGNaTVd3S1l0a0RadWNHenZVdGMvcmVxR2N4YlB2cUp3ZDRyUE9aL1ZOZi8xQWc0Tkh0ZXVRZkNQd01pcHhVZkR1MXY4d0E1VUt5NUFkR3czaEtmRGdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTYyMjg1CWZpbGU6eWF5YS1wZXQtdjIuMC4yLW1hY29zLXVuaXZlcnNhbC5hcHAudGFyLmd6CXZlcnNpb246Mi4wLjIKcEhxK1Y4VTRrTjBoRXkzTmtBenVTeHl5Ni80TWRuRjBmazkzeHhhU0p0aTZiM2p6aWpoY1dldWMyK2hWeTB4N2dYakFQOUJqVThMdU5oenczVDNoQnc9PQo="
     }
   }
 }
