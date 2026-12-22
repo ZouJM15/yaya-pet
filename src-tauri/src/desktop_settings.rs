@@ -241,6 +241,53 @@ pub fn hide_settings_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn holiday_card_monitor(app: &AppHandle) -> Option<tauri::Monitor> {
+    app.get_webview_window("main")
+        .and_then(|pet| pet.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())
+}
+
+#[cfg(target_os = "macos")]
+fn configure_macos_holiday_card_window(window: &tauri::WebviewWindow) {
+    use objc::{msg_send, sel, sel_impl};
+    const JOIN_ALL_SPACES: usize = 1 << 0;
+    const FULLSCREEN_AUXILIARY: usize = 1 << 8;
+    const CARD_OVERLAY_LEVEL: isize = 26;
+    let Ok(raw) = window.ns_window() else { return };
+    let native = raw.cast::<objc::runtime::Object>();
+    unsafe {
+        let _: () = msg_send![native, setCollectionBehavior: JOIN_ALL_SPACES | FULLSCREEN_AUXILIARY];
+        let _: () = msg_send![native, setLevel: CARD_OVERLAY_LEVEL];
+    }
+}
+
+fn position_holiday_card_window(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let monitor = holiday_card_monitor(app);
+    #[cfg(target_os = "macos")]
+    {
+        // Raise window level before sizing so AppKit does not clamp the frame below the menu bar.
+        configure_macos_holiday_card_window(window);
+        if let Some(monitor) = monitor {
+            let scale = monitor.scale_factor();
+            let pos = monitor.position().to_logical::<f64>(scale);
+            let size = monitor.size().to_logical::<f64>(scale);
+            window.set_position(pos)?;
+            window.set_size(size)?;
+        } else {
+            window.set_size(tauri::LogicalSize::new(1280.0, 800.0))?;
+            let _ = window.center();
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(monitor) = monitor {
+            window.set_position(*monitor.position())?;
+        }
+        window.set_fullscreen(true)
+    }
+}
+
 #[tauri::command]
 pub async fn open_holiday_card_window(app: AppHandle, card: String, replay: bool, season: u32) -> Result<(), String> {
     if !matches!(card.as_str(), "choose" | "midnight" | "emerald" | "ivory") {
@@ -252,13 +299,13 @@ pub async fn open_holiday_card_window(app: AppHandle, card: String, replay: bool
     app.run_on_main_thread(move || {
         if let Some(existing) = on_main.get_webview_window("holiday-card") {
             let restored = existing.unminimize()
-                .and_then(|_| existing.set_fullscreen(true))
+                .and_then(|_| position_holiday_card_window(&on_main, &existing))
                 .and_then(|_| existing.show())
                 .and_then(|_| existing.set_focus());
             let _ = sender.send(restored.map_err(|error| error.to_string()));
             return;
         }
-        let result = tauri::WebviewWindowBuilder::new(
+        let mut builder = tauri::WebviewWindowBuilder::new(
             &on_main,
             "holiday-card",
             tauri::WebviewUrl::App(url.into()),
@@ -271,20 +318,29 @@ pub async fn open_holiday_card_window(app: AppHandle, card: String, replay: bool
         .skip_taskbar(true)
         .always_on_top(true)
         .visible(false)
-        .additional_browser_args(BROWSER_ARGS)
-        .build()
-        .and_then(|window| {
-            // Enter borderless fullscreen on the pet's monitor, including the taskbar area.
-            if let Some(monitor) = on_main.get_webview_window("main")
-                .and_then(|pet| pet.current_monitor().ok().flatten())
-            {
-                window.set_position(*monitor.position())?;
+        .additional_browser_args(BROWSER_ARGS);
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(monitor) = holiday_card_monitor(&on_main) {
+                let scale = monitor.scale_factor();
+                let pos = monitor.position().to_logical::<f64>(scale);
+                let size = monitor.size().to_logical::<f64>(scale);
+                builder = builder
+                    .position(pos.x, pos.y)
+                    .inner_size(size.width, size.height);
+            } else {
+                builder = builder.inner_size(1280.0, 800.0).center();
             }
-            window.set_fullscreen(true)?;
-            window.show()?;
-            window.set_focus()
-        })
-        .map_err(|error| error.to_string());
+        }
+        let result = builder
+            .build()
+            .and_then(|window| {
+                // Enter borderless fullscreen on the pet's monitor, including the taskbar/menu bar area.
+                position_holiday_card_window(&on_main, &window)?;
+                window.show()?;
+                window.set_focus()
+            })
+            .map_err(|error| error.to_string());
         let _ = sender.send(result);
     })
     .map_err(|error| error.to_string())?;

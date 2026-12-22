@@ -132,7 +132,7 @@ jobs:
           (temp / 'yaya-updater.pub').write_bytes(public_key)
           (temp / 'yaya-updater.minisig').write_bytes(signature)
           PY
-          brew install minisign
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install minisign
           minisign -Vm "$archive" -p "$RUNNER_TEMP/yaya-updater.pub" -x "$RUNNER_TEMP/yaya-updater.minisig"
           jq -n --arg version "$version" \
             --arg url "$UPDATE_ORIGIN/downloads/$archive" \

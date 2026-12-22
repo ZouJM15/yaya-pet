@@ -5191,7 +5191,7 @@ dependencies = [
 
 [[package]]
 name = "yaya-pet"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "objc",
  "objc2",
