@@ -7,7 +7,7 @@ on:
     branches: ['codex/release-v*', 'codex/macos-test-v*', 'gemini/macos-test-v*']
 
 concurrency:
-  group: ${{ startsWith(github.ref_name, 'codex/macos-test-v') && github.ref || 'macos-release' }}
+  group: ${{ (startsWith(github.ref_name, 'codex/macos-test-v') || startsWith(github.ref_name, 'gemini/macos-test-v')) && github.ref || 'macos-release' }}
   cancel-in-progress: false
 
 permissions:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ startsWith(github.ref_name, 'codex/macos-test-v') && 'macos-15' || 'macos-latest' }}
+    runs-on: ${{ (startsWith(github.ref_name, 'codex/macos-test-v') || startsWith(github.ref_name, 'gemini/macos-test-v')) && 'macos-15-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
