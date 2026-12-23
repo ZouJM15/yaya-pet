@@ -607,7 +607,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default()
             .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
             .build())
-        .invoke_handler(tauri::generate_handler![desktop_ready, foreground_fullscreen, autostart_enabled, set_autostart_enabled, configure_macos_pet_window, get_desktop_update_status, check_desktop_update, install_desktop_update, set_window_bounds, move_window_fast, reset_window_center, quit_app, open_log_folder, write_frontend_log, set_edge_dock_side, desktop_settings::get_settings, desktop_settings::update_settings, desktop_settings::create_settings_window, desktop_settings::hide_settings_window])
+        .invoke_handler(tauri::generate_handler![desktop_ready, foreground_fullscreen, autostart_enabled, set_autostart_enabled, configure_macos_pet_window, get_desktop_update_status, check_desktop_update, install_desktop_update, set_window_bounds, move_window_fast, reset_window_center, quit_app, open_log_folder, write_frontend_log, set_edge_dock_side, desktop::set_tree_bounds, desktop_settings::get_settings, desktop_settings::update_settings, desktop_settings::create_settings_window, desktop_settings::hide_settings_window, desktop_settings::open_holiday_card_window, desktop_settings::close_holiday_card_window])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {

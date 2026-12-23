@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="64" viewBox="0 0 512 64">
+<defs>
+ <linearGradient id="v" x2=".3" y2="1"><stop stop-color="#a8203a"/><stop offset="1" stop-color="#5a0c1e"/></linearGradient>
+ <linearGradient id="g" x2=".3" y2="1"><stop stop-color="#f5e6c4"/><stop offset=".55" stop-color="#dfc392"/><stop offset="1" stop-color="#9e7d47"/></linearGradient>
+ <linearGradient id="s" x2="0" y2="1"><stop stop-color="#fbf8f2"/><stop offset="1" stop-color="#dfd6c8"/></linearGradient>
+ <linearGradient id="a" x2="0" y2="1"><stop stop-color="#b59a87"/><stop offset="1" stop-color="#695042"/></linearGradient>
+ <g id="gem"><path d="M0 -8 6 0 0 8 -6 0Z" fill="#b80c30" stroke="#e2c794" stroke-width="1.8"/><path fill="#f29bab" d="M0 -5 0 0 -3.5 0Z"/></g>
+</defs>
+<!-- 1. Santa hat (tip & pompom draping LEFT) -->
+<g transform="rotate(10 32 34)">
+ <path fill="url(#v)" d="M54 44Q39 -4 14 23L10 34 26 29 18 43Z"/>
+ <rect x="14" y="38" width="44" height="12" rx="6" fill="url(#s)"/>
+ <path d="M16 38H56" stroke="#dfc392" stroke-width="1.6"/>
+ <circle cx="10" cy="34" r="7.5" fill="url(#s)"/>
+ <g transform="translate(44 43)" stroke="#e2c794" stroke-width="1.5" stroke-linecap="round">
+  <path d="M0 -5V5M-4.3 -2.5 4.3 2.5M4.3 -2.5 -4.3 2.5"/>
+  <circle r="2" fill="#b80c30" stroke="none"/>
+ </g>
+</g>
+<!-- 2. Full-wrap crochet reindeer bonnet hood with cream ruffle, chunky brown antlers & chin tie -->
+<g transform="translate(64)">
+ <g stroke="#8c5330" stroke-width="6.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path id="horn" d="M22 28 16 14M18 22 10 21"/>
+  <use href="#horn" transform="translate(64) scale(-1 1)"/>
+ </g>
+ <ellipse cx="10" cy="34" rx="7.5" ry="4" transform="rotate(14 10 34)" fill="url(#s)"/>
+ <ellipse cx="10" cy="34" rx="4" ry="2" transform="rotate(14 10 34)" fill="#f0cbb8"/>
+ <ellipse cx="54" cy="34" rx="7.5" ry="4" transform="rotate(-14 54 34)" fill="url(#s)"/>
+ <ellipse cx="54" cy="34" rx="4" ry="2" transform="rotate(-14 54 34)" fill="#f0cbb8"/>
+ <path d="M13 46Q12 24 32 10Q52 24 51 46Q32 41 13 46Z" fill="url(#v)"/>
+ <circle cx="32" cy="9" r="3.4" fill="url(#s)"/>
+ <path d="M14 48Q12 24 32 24Q52 24 50 48" fill="none" stroke="url(#s)" stroke-width="6" stroke-linecap="round" stroke-dasharray="1 6.5"/>
+ <path d="M24 52Q32 48 40 52M29 52 24 59M35 52 40 59" fill="none" stroke="#88152b" stroke-width="2.4" stroke-linecap="round"/>
+</g>
+<!-- 3. Cashmere snow-cream scarf with burgundy & gold stripes -->
+<g transform="translate(128)">
+ <path fill="url(#s)" d="M26 24 44 21 52 49 41 53 34 38 30 56 17 53Z"/>
+ <path stroke="#88152b" stroke-width="3.5" d="M19 46 31 49 M40 44 50 40"/>
+ <path stroke="#dfc392" stroke-width="1.6" d="M18 50.5 30.5 53.5 M41.5 48 51.5 44"/>
+ <rect x="8" y="14" width="46" height="18" rx="9" fill="url(#s)" stroke="#d9cfc0" stroke-width="1"/>
+ <circle cx="33" cy="25" r="3.8" fill="#b80c30" stroke="#e2c794" stroke-width="1.4"/>
+</g>
+<!-- 4. Knitted yarn bow + champagne gold cat bell -->
+<g transform="translate(192)">
+ <path d="M14 21 32 25 50 21 48 26 32 29 16 26Z" fill="url(#v)"/>
+ <path d="M32 24Q16 14 18 26Q24 30 32 25Q40 30 46 26Q48 14 32 24Z" fill="none" stroke="#88152b" stroke-width="3.2" stroke-linecap="round"/>
+ <circle cx="32" cy="41" r="14.5" fill="url(#g)"/>
+ <path d="M18 41H46" stroke="#c29e61" stroke-width="1.4"/>
+ <circle cx="32" cy="47" r="2.5" fill="#4a2e1a"/>
+ <path d="M32 47V55" stroke="#4a2e1a" stroke-width="1.8"/>
+ <circle cx="26" cy="35" r="2.6" fill="#fff9ea" opacity=".85"/>
+</g>
+<!-- 5. Sylus tuxedo double bow tie -->
+<g transform="translate(256)">
+ <path d="M32 31 8 18 6 46Z M32 31 56 18 58 46Z" fill="#231f27"/>
+ <path d="M32 31 12 21 10 43Z M32 31 52 21 54 43Z" fill="url(#v)"/>
+ <path d="M29 36 22 50 28 49Z M35 36 42 50 36 49Z" fill="#520b1a"/>
+ <use href="#gem" x="32" y="32"/>
+</g>
+<!-- 6. Baroque champagne-gold mini crown -->
+<g transform="translate(320)">
+ <path d="M14 45Q32 28 50 45Z" fill="#460916"/>
+ <path fill="url(#g)" d="M10 22 21 33 32 13 43 33 54 22 49 48H15Z"/>
+ <rect x="13" y="44" width="38" height="6" rx="3" fill="url(#g)" stroke="#a68349" stroke-width="1"/>
+ <use href="#gem" transform="translate(32 41) scale(.85)"/>
+ <g fill="url(#s)" stroke="#dfc392" stroke-width=".8">
+  <circle cx="10" cy="21" r="3.4"/><circle cx="54" cy="21" r="3.4"/><circle cx="32" cy="12" r="4"/>
+ </g>
+</g>
+<!-- 7. Alternating-stripe knit scarf -->
+<g transform="translate(384)">
+ <path fill="url(#s)" d="M26 24 44 21 52 49 41 53 34 38 30 56 17 53Z"/>
+ <path stroke="#88152b" stroke-width="3.4" d="M21 36 33 39 M19 46 31 49 M38 34 48 30 M40 44 50 40"/>
+ <path stroke="#dfc392" stroke-width="1.4" d="M18 50.5 30.5 53.5 M41.5 48 51.5 44"/>
+ <rect x="8" y="14" width="46" height="18" rx="9" fill="url(#s)" stroke="#d9cfc0" stroke-width="1"/>
+ <path stroke="#88152b" stroke-width="5" d="M19 15 16 31 M34 15 31 31 M47 16 44 31"/>
+ <path stroke="#dfc392" stroke-width="1.6" d="M23 15 20 31 M38 15 35 31"/>
+</g>
+<!-- 8. Sparkling luxury tabletop Christmas tree & velvet gift box -->
+<g transform="translate(448)">
+ <path fill="#143a2b" stroke="#0d261c" stroke-width="1" d="M30 15 41 28H19ZM30 23 45 38H15ZM30 32 49 48H11Z"/>
+ <path d="M18 28Q30 33 42 29M15 38Q30 43 46 39" fill="none" stroke="url(#g)" stroke-width="1.8" stroke-linecap="round"/>
+ <rect x="23" y="48" width="14" height="8" rx="2" fill="url(#g)" stroke="#9e7d47" stroke-width=".9"/>
+ <path fill="url(#g)" d="M30 4 32 10 38 12 32 14 30 20 28 14 22 12 28 10Z"/>
+ <circle cx="24" cy="34" r="2.2" fill="#e2c794"/><circle cx="36" cy="35" r="2.4" fill="#c40e34"/><circle cx="27" cy="43" r="2.3" fill="#fff3d1"/><circle cx="38" cy="43" r="2.2" fill="#e2c794"/>
+ <rect x="38" y="45" width="15" height="12" rx="2" fill="url(#v)" stroke="#520b1a" stroke-width=".9"/>
+ <path d="M45.5 45V57M38 51H53" stroke="#f5e6c4" stroke-width="2.2"/>
+ <path fill="#fff3d1" d="M13 18 14.3 21 17.3 22.3 14.3 23.6 13 26.6 11.7 23.6 8.7 22.3 11.7 21ZM50 22 51 24.4 53.4 25.4 51 26.4 50 28.8 49 26.4 46.6 25.4 49 24.4Z"/>
+</g>
+</svg>

@@ -1,3 +1,5 @@
+@import './wardrobe.css';
+
 :root {
   --deck-bg: rgba(20, 20, 28, 0.92);
   --deck-surface: #252532;
@@ -405,6 +407,19 @@ body.tauri-mode .settings-popover {
   flex-shrink: 0;
 }
 
+.voice-volume {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 44px 34px;
+  align-items: center;
+  gap: 8px;
+  padding-left: 2px;
+  color: #e4e6ee;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.voice-volume input { min-width: 0; margin: 0; }
+.voice-volume input:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+
 .audio-item-actions {
   display: flex;
   align-items: center;
@@ -615,7 +630,7 @@ body.tauri-mode .settings-popover {
 
 .kuro-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   background: rgba(10, 11, 15, 0.72);
@@ -759,7 +774,7 @@ body.tauri-mode .settings-popover {
 
 .kuro-preset-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 5px;
 }
 
@@ -1594,11 +1609,6 @@ body:not(.tauri-mode) .settings-popover.kuro-menu.is-web [data-web-card='peck'] 
   gap: 8px;
 }
 
-/* Two preset buttons stacked instead of squeezed, now that the card is half width. */
-body:not(.tauri-mode) .settings-popover.kuro-menu.is-web [data-web-card='look'] .kuro-preset-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web [data-web-card='size'] {
   order: 4;
   /* The page has no window to resize: the stage decides how big the bird reads,
@@ -2112,7 +2122,7 @@ body:not(.tauri-mode) .settings-popover.kuro-menu.is-web {
 
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web .web-settings-tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 3px;
   flex: 0 0 auto;
   padding: 5px;
@@ -2153,6 +2163,7 @@ body:not(.tauri-mode) .settings-popover.kuro-menu.is-web .kuro-card {
   padding: 15px;
 }
 
+body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='wardrobe'] [data-web-card='wardrobe'],
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='interact'] [data-web-card='play'],
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='style'] [data-web-card='look'],
 body:not(.tauri-mode) .settings-popover.kuro-menu.is-web[data-web-active='style'] [data-web-card='dress'],
@@ -2624,3 +2635,48 @@ body:not(.tauri-mode).web-light .settings-popover.kuro-menu.is-web #web-password
   background: #e0e5ed;
   border-color: #bec8d5;
 }
+
+/* Preset and feather controls are shared by the detached menu and web preview. */
+.kuro-preset-grid .preset-pill {
+  min-width:0; padding:0 4px; gap:6px; white-space:nowrap;
+}
+.preset-pill::before {
+  content:''; width:12px; height:12px; flex:none; border-radius:50%;
+  background:var(--plume); border:1px solid #ffffff54;
+  box-shadow:inset 0 2px 3px #ffffff26,0 1px 3px #0003;
+}
+.palette-grid {
+  display:grid; grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:5px; padding-top:3px;
+}
+.palette-field { min-width:0; text-align:center; }
+.palette-field > div {
+  display:flex; align-items:center; justify-content:center;
+  height:21px; gap:1px; color:inherit; font-size:11px; white-space:nowrap;
+}
+.palette-field input {
+  display:block; appearance:none; width:100%; height:25px; padding:2px;
+  background:transparent; border:1px solid #9897a65c; border-radius:8px; cursor:pointer;
+}
+.palette-field input::-webkit-color-swatch-wrapper { padding:0; }
+.palette-field input::-webkit-color-swatch { border:none; border-radius:5px; }
+.palette-field input:disabled { opacity:1; cursor:default; }
+.palette-field input:enabled:hover { border-color:#ef7285; }
+.palette-field button, .palette-footer button {
+  background:transparent; color:inherit; font:inherit; border:0; cursor:pointer;
+}
+.palette-field button {
+  display:grid; place-items:center; width:20px; height:20px; padding:0;
+  opacity:.65; border-radius:6px;
+}
+.palette-field button[aria-pressed=true] { opacity:1; color:#ff8996; }
+.palette-field button:hover { background:#b023342b; }
+.palette-field svg { width:14px; height:14px; }
+.palette-field [aria-pressed=true] .split, .palette-field [aria-pressed=false] .chain { display:none; }
+.palette-footer {
+  display:flex; align-items:center; justify-content:space-between; font-size:10.5px;
+  color:#aaa8b5; margin-top:-3px;
+}
+.palette-footer button { padding:2px 0 2px 6px; color:#ff96a3; }
+.web-light .palette-footer { color:#756566; }
+.web-light .palette-footer button, .web-light .palette-field button[aria-pressed=true] { color:#ab213c; }

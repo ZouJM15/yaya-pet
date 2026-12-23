@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { festivePiece } from './festive';
+import type { Outfit } from '../wardrobe';
 import { WingMesh3D, type WingPoseMode } from './WingMesh3D';
 import {
   CROW_COLLAR_WHITE,
@@ -1335,11 +1337,28 @@ export class MephistoCharacter3D {
     if (key === this.lastHeadBendKey) return;
     this.lastHeadBendKey = key;
 
-    const geo = this.torsoMesh.geometry;
+    this.bendSurface(this.torsoMesh.geometry, this.restBodyPos, this.headBendWeights, pitch, yaw, roll, offY, offZ);
+    const neck = this.accessories.neck;
+    if (!neck) return;
+    for (const band of neck.bands) {
+      this.bendSurface(band.geometry, band.rest, band.weights, pitch, yaw, roll, offY, offZ);
+    }
+    // Follow the front attachment as a rigid piece, using the same pivot and
+    // rotation order as the weighted ring vertices. Keep clearance at the chest.
+    const w = THREE.MathUtils.smoothstep(.85, .64, 1.06);
+    const detail = neck.ornament;
+    detail.rotation.set(pitch*w, yaw*w, roll*w, 'ZYX');
+    detail.position.set(0, .01, 0).applyQuaternion(detail.quaternion);
+    detail.position.y += offY*w - .01;
+    detail.position.z += offZ*w + .012;
+  }
+
+  private bendSurface(
+    geo: THREE.BufferGeometry, rest: Float32Array, weights: Float32Array,
+    pitch: number, yaw: number, roll: number, offY: number, offZ: number
+  ): void {
     const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
     const arr = posAttr.array as Float32Array;
-    const rest = this.restBodyPos;
-    const weights = this.headBendWeights;
     const count = posAttr.count;
 
     for (let i = 0; i < count; i++) {
@@ -1473,6 +1492,29 @@ export class MephistoCharacter3D {
     if (this.edgeFistMat) this.edgeFistMat.emissiveIntensity = lift;
   }
 
+  private accessories: Partial<Record<keyof Outfit, ReturnType<typeof festivePiece>>> = {};
+
+  public setOutfit(outfit: Outfit): void {
+    for (const slot of ['head', 'neck'] as const) {
+      const old = this.accessories[slot];
+      const id = slot === 'neck' && outfit.head === 'antlers' ? 'antlerTie' : outfit[slot];
+      if (old?.id === id) continue;
+      old?.dispose();
+      delete this.accessories[slot];
+      if (!id) continue;
+      const piece = festivePiece(id);
+      this.accessories[slot] = piece;
+      if (slot === 'head') this.anchors.hat.add(piece.group);
+      else {
+        this.lastHeadBendKey = '';
+        piece.group.position.set(0, .85, .005);
+        this.torsoGroup.add(piece.group);
+      }
+    }
+    this.tuftGroup.visible = !outfit.head && this.appearance.tuftStyle !== 'none';
+    this.collarMesh.visible = !outfit.neck && outfit.head !== 'antlers' && this.appearance.preset.startsWith('mephisto-');
+  }
+
   public setAppearance(next: CharacterAppearance): void {
     const prev = this.appearance;
     this.appearance = { ...next };
@@ -1480,43 +1522,30 @@ export class MephistoCharacter3D {
     this.bodyMat.color.set(next.featherColor);
     // Keep the peek-time shadow lift colour-matched to the body so it never tints the plush.
     this.bodyMat.emissive.set(next.featherColor);
-    const isOrigDark = next.preset === 'mephisto-dark';
-    const sheen = isOrigDark
+    const sheenFor = (color: string) => color === '#20222a'
       ? new THREE.Color(CROW_SHEEN_HEX)
-      : new THREE.Color(next.featherColor).lerp(new THREE.Color(0xffffff), 0.35);
+      : new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.35);
+    const sheen = sheenFor(next.featherColor);
     this.bodyMat.sheenColor.copy(sheen);
-
     this.tuftMat.color.set(next.tuftColor);
     this.tuftMat.emissive.set(next.tuftColor);
-    this.tuftMat.sheenColor.copy(
-      next.preset === 'mephisto-dark'
-        ? new THREE.Color(CROW_SHEEN_HEX)
-        : new THREE.Color(next.tuftColor).lerp(new THREE.Color(0xffffff), 0.35)
-    );
-
+    this.tuftMat.sheenColor.copy(sheenFor(next.tuftColor));
     this.tailMat.color.set(next.tailColor);
     this.tailMat.emissive.set(next.tailColor);
-    this.tailMat.sheenColor.copy(
-      next.preset === 'mephisto-dark'
-        ? new THREE.Color(CROW_SHEEN_HEX)
-        : new THREE.Color(next.tailColor).lerp(new THREE.Color(0xffffff), 0.35)
-    );
-
-    const wingSheen =
-      next.preset === 'mephisto-dark'
-        ? new THREE.Color(CROW_SHEEN_HEX)
-        : new THREE.Color(next.wingColor).lerp(new THREE.Color(0xffffff), 0.35);
+    this.tailMat.sheenColor.copy(sheenFor(next.tailColor));
+    const wingSheen = sheenFor(next.wingColor);
     this.wingMat.emissive.set(next.wingColor);
     this.leftWing.setColor(next.wingColor, wingSheen);
     this.rightWing.setColor(next.wingColor, wingSheen);
 
     if (prev.tuftStyle !== next.tuftStyle) this.rebuildHeadTuft(next.tuftStyle);
+    this.tuftGroup.visible = !this.accessories.head && next.tuftStyle !== 'none';
     if (prev.tailStyle !== next.tailStyle) this.rebuildTail(next.tailStyle);
     if (prev.beakStyle !== next.beakStyle) this.rebuildBeak(next.beakStyle);
 
     // Collar belongs exclusively to Mephisto presets
-    const isMephisto = next.preset === 'mephisto-dark' || next.preset === 'mephisto-white';
-    this.collarMesh.visible = isMephisto;
+    const isMephisto = next.preset.startsWith('mephisto-');
+    this.collarMesh.visible = isMephisto && !this.accessories.neck && this.accessories.head?.id !== 'antlers';
     if (isMephisto) {
       this.collarMat.color.set(next.preset === 'mephisto-white' ? '#f7b7c8' : CROW_COLLAR_WHITE);
     }
@@ -1985,6 +2014,8 @@ export class MephistoCharacter3D {
       (vig?.kind === 'ruffle' ? Math.sin(vigU * Math.PI * 12) * 0.14 * vigEnv : 0) +
       petFactor * 0.14 * Math.sin(this.elapsed * 16);
     this.tuftGroup.rotation.z = tuftFlutter;
+    const pom = this.accessories.head?.pom;
+    if (pom) pom.rotation.z = tuftFlutter * 2 - headRoll + Math.sin(this.elapsed * 3) * .13;
     this.tuftGroup.rotation.x = this.bouncePos * 0.12;
 
     // 3-pointed fan tail peeking cleanly out from the viewer-right hip

@@ -82,6 +82,7 @@ export class MephistoAudio {
   };
   private masterEnabled = true;
   private masterVolume = 1;
+  private volumes = { song: 1, caw: 1 };
   private darkCrowSongDuration = 3.5;
   private synth = new SoundEffectsSynth();
   public readonly ready: Promise<void>;
@@ -106,14 +107,35 @@ export class MephistoAudio {
       }
     } catch { /* Keep defaults when preferences are unavailable. */ }
     this.synth.setMasterVolume(this.masterVolume);
+    try {
+      const saved = JSON.parse(localStorage.getItem('mephisto.audio.channels.v1') ?? '{}');
+      for (const channel of CHANNELS) {
+        const value = saved[channel];
+        if (Number.isFinite(value) && value >= 0 && value <= 1) this.setChannelGain(channel, value);
+      }
+    } catch { /* Keep the default volume. */ }
     this.synth.bindUnlock();
     void clipDuration(DARK_CROW_BUILTINS.song).then((duration) => {
       if (Number.isFinite(duration) && duration > 0) {
         this.darkCrowSongDuration = duration;
-        if (this.profileId === 'mephisto-dark') this.onChange();
+        if (this.usesDarkCrowVoice) this.onChange();
       }
     }).catch(() => { /* Use the default animation duration if metadata is unavailable. */ });
     this.ready = this.restore();
+  }
+
+  private setChannelGain(channel: AudioChannel, value: number) {
+    this.volumes[channel] = value;
+    this.synth.setVoiceVolume(channel, value);
+  }
+
+  public getChannelVolume(channel: AudioChannel) { return this.volumes[channel]; }
+
+  public setChannelVolume(channel: AudioChannel, volume: number) {
+    if (!Number.isFinite(volume)) return;
+    this.setChannelGain(channel, Math.max(0, Math.min(1, volume)));
+    try { localStorage.setItem('mephisto.audio.channels.v1', JSON.stringify(this.volumes)); } catch { /* Session only. */ }
+    this.onChange();
   }
 
   public isMasterEnabled(): boolean { return this.masterEnabled; }
@@ -146,6 +168,10 @@ export class MephistoAudio {
     this.onChange();
   }
 
+  private get usesDarkCrowVoice(): boolean {
+    return this.profileId === 'mephisto-dark' || this.profileId === 'mephisto-gray';
+  }
+
   private storageKey(channel: AudioChannel, profile = this.profileId): string {
     return `${profile}:${channel}`;
   }
@@ -164,11 +190,11 @@ export class MephistoAudio {
   }
   public getSongDuration(): number {
     return this.getClip('song')?.duration ??
-      (this.profileId === 'mephisto-dark' ? this.darkCrowSongDuration : 3.5);
+      (this.usesDarkCrowVoice ? this.darkCrowSongDuration : 3.5);
   }
 
   public getDefaultAudioLabel(channel: AudioChannel): string {
-    if (this.profileId === 'mephisto-dark') {
+    if (this.usesDarkCrowVoice) {
       return channel === 'song' ? '内置：黑鸦歌声' : '内置：黑鸦叫声';
     }
     return channel === 'song' ? '默认：内置轻快旋律' : '默认：内置鸣叫声';
@@ -177,6 +203,7 @@ export class MephistoAudio {
   public async setClip(channel: AudioChannel, file: File): Promise<void> {
     if (!file.type.startsWith('audio/')) throw new Error('请选择音频文件');
     if (file.size > MAX_FILE_BYTES) throw new Error('音频文件不能超过 8 MB');
+    const key = this.storageKey(channel);
     const url = URL.createObjectURL(file);
     let duration: number;
     try {
@@ -187,7 +214,6 @@ export class MephistoAudio {
       URL.revokeObjectURL(url);
       throw error;
     }
-    const key = this.storageKey(channel);
     const database = await openDatabase();
     await new Promise<void>((resolve, reject) => {
       const tx = database.transaction(STORE_NAME, 'readwrite');
@@ -220,7 +246,7 @@ export class MephistoAudio {
     if (!this.masterEnabled || !this.enabled[channel]) return;
     const key = this.storageKey(channel);
     const clip = this.clips.get(key);
-    const builtinUrl = this.profileId === 'mephisto-dark' ? DARK_CROW_BUILTINS[channel] : null;
+    const builtinUrl = this.usesDarkCrowVoice ? DARK_CROW_BUILTINS[channel] : null;
     const url = clip?.url ?? builtinUrl;
     if (!url) {
       if (channel === 'caw') {
@@ -230,12 +256,12 @@ export class MephistoAudio {
       }
       return;
     }
-    void this.playBufferUrl(key, url, channel === 'song');
+    void this.playBufferUrl(key, url, channel);
   }
 
-  private async playBufferUrl(key: string, url: string, withMicEq: boolean): Promise<void> {
+  private async playBufferUrl(key: string, url: string, channel: AudioChannel): Promise<void> {
     const ctx = this.synth.getContext();
-    const output = this.synth.getOutputNode();
+    const output = this.synth.getVoiceOutput(channel);
     if (!ctx || !output) return;
     try {
       let cached = this.decodedBuffers.get(key);
@@ -250,7 +276,7 @@ export class MephistoAudio {
       this.stop(key);
       const source = ctx.createBufferSource();
       source.buffer = cached.buffer;
-      if (withMicEq) {
+      if (channel === 'song') {
         const highpass = ctx.createBiquadFilter();
         highpass.type = 'highpass';
         highpass.frequency.value = 200;

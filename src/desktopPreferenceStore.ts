@@ -4,6 +4,7 @@ const STORAGE_KEYS = [
   'mephisto.preferences.v2',
   'mephisto.audio.master.v1',
   'mephisto.audio.volume.v1',
+  'mephisto.audio.channels.v1',
   'mephisto.audio.enabled.v1',
   'mephisto.audio.fixed.v1',
 ] as const;

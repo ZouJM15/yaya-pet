@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { onRequestGet, onRequestPost } from '../functions/api/stats.js';
 import { onRequestGet as onDownload } from '../functions/api/download.js';
-import { onRequest as onDownloadFile } from '../functions/downloads/_middleware.js';
+import { readFile } from 'node:fs/promises';
+
+const middleware = await readFile(new URL('../functions/downloads/_middleware.js', import.meta.url), 'utf8');
+const { onRequest: onDownloadFile } = await import(
+  `data:text/javascript;base64,${Buffer.from(middleware).toString('base64')}`
+);
 
 test('view counter increments once per accepted request', async () => {
   let views = 0;
@@ -27,7 +32,7 @@ test('view counter rejects a cross-site POST and reports missing database', asyn
   assert.equal((await onRequestGet({ env: {} })).status, 503);
 });
 
-test('Windows and Mac installer links count once when the file is served', async () => {
+test('Windows installer counts once and Mac download link is withdrawn', async () => {
   let downloads = 0;
   const request = new Request('https://yaya-pet.pages.dev/api/download', {
     headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
@@ -43,38 +48,40 @@ test('Windows and Mac installer links count once when the file is served', async
   });
   const macResponse = await onDownload({ request: macRequest, env });
   assert.equal(downloads, 0);
-  assert.equal(macResponse.status, 302);
-  assert.equal(macResponse.headers.get('Location'), 'https://yaya-pet.pages.dev/downloads/yaya-pet-macos-universal.dmg');
-  for (const redirect of [response, macResponse]) {
-    const fileResponse = new Response('installer', {
-      headers: { 'Content-Type': 'application/octet-stream' },
-    });
-    const request = new Request(redirect.headers.get('Location'));
-    assert.equal(await onDownloadFile({ request, env, next: () => fileResponse }), fileResponse);
-  }
-  assert.equal(downloads, 2);
+  assert.equal(macResponse.status, 403);
+  const fileResponse = new Response('installer', {
+    headers: { 'Content-Type': 'application/octet-stream' },
+  });
+  const fileRequest = new Request(response.headers.get('Location'));
+  assert.equal((await onDownloadFile({ request: fileRequest, env, next: () => fileResponse })).status, 200);
+  assert.equal(downloads, 1);
 });
 
-test('both updaters count full package downloads but checks and partial responses do not', async () => {
+test('Mac packages and update manifest return gone while Windows downloads remain available', async () => {
   let downloads = 0;
   const env = { DB: { prepare: () => ({ bind: () => ({ run: async () => { downloads++; } }) }) } };
   const windows = '/downloads/yaya-pet-windows-x64-setup.exe?v=1.1.0';
-  const mac = '/downloads/yaya-pet-v1.1.1-macos-universal.app.tar.gz';
-  const fetchFile = (path, { type = 'application/octet-stream', status = 200, ...init } = {}) =>
-    onDownloadFile({
+  let upstreamResponse;
+  const fetchFile = (path, { type = 'application/octet-stream', status = 200, ...init } = {}) => {
+    upstreamResponse = new Response(null, { status, headers: { 'Content-Type': type } });
+    return onDownloadFile({
       request: new Request(`https://yaya.jamiezou.cn${path}`, init),
       env,
-      next: () => new Response(null, { status, headers: { 'Content-Type': type } }),
+      next: () => upstreamResponse,
     });
+  };
   await fetchFile(windows);
-  await fetchFile(mac, { type: 'application/gzip' });
   await fetchFile('/downloads/windows-x64.json', { type: 'application/json' });
-  await fetchFile('/downloads/macos.json', { type: 'application/json' });
   await fetchFile(windows, { method: 'HEAD' });
-  await fetchFile(mac, { status: 206, headers: { Range: 'bytes=100-' } });
-  await fetchFile(mac, { type: 'text/html; charset=utf-8' });
-  await fetchFile(mac, { status: 404 });
-  assert.equal(downloads, 2);
+  for (const path of [
+    '/downloads/yaya-pet-macos-universal.dmg',
+    '/downloads/macos.json',
+    '/downloads/yaya-pet-v1.1.1-macos-universal.app.tar.gz',
+    '/downloads/yaya-pet-v1.1.1-macos-universal.app.tar.gz.sig',
+  ]) {
+    assert.equal((await fetchFile(path)).status, 410);
+  }
+  assert.equal(downloads, 1);
 });
 
 test('installer link blocks unsupported systems without counting a download', async () => {

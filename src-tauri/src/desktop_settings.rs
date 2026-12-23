@@ -43,6 +43,7 @@ fn allowed_key(key: &str) -> bool {
         "mephisto.preferences.v2" |
         "mephisto.audio.master.v1" |
         "mephisto.audio.volume.v1" |
+        "mephisto.audio.channels.v1" |
         "mephisto.audio.enabled.v1" |
         "mephisto.audio.fixed.v1")
 }
@@ -238,6 +239,69 @@ pub fn hide_settings_window(app: AppHandle) -> Result<(), String> {
         });
     });
     Ok(())
+}
+
+#[tauri::command]
+pub async fn open_holiday_card_window(app: AppHandle, card: String, replay: bool, season: u32) -> Result<(), String> {
+    if !matches!(card.as_str(), "choose" | "midnight" | "emerald" | "ivory") {
+        return Err("Invalid holiday card".into());
+    }
+    let url = format!("card.html?card={}&season={}&replay={}", card, season, if replay { 1 } else { 0 });
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let on_main = app.clone();
+    app.run_on_main_thread(move || {
+        if let Some(existing) = on_main.get_webview_window("holiday-card") {
+            let restored = existing.unminimize()
+                .and_then(|_| existing.set_fullscreen(true))
+                .and_then(|_| existing.show())
+                .and_then(|_| existing.set_focus());
+            let _ = sender.send(restored.map_err(|error| error.to_string()));
+            return;
+        }
+        let result = tauri::WebviewWindowBuilder::new(
+            &on_main,
+            "holiday-card",
+            tauri::WebviewUrl::App(url.into()),
+        )
+        .title("冬日来信")
+        .decorations(false)
+        .resizable(false)
+        .transparent(true)
+        .shadow(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .visible(false)
+        .additional_browser_args(BROWSER_ARGS)
+        .build()
+        .and_then(|window| {
+            // Enter borderless fullscreen on the pet's monitor, including the taskbar area.
+            if let Some(monitor) = on_main.get_webview_window("main")
+                .and_then(|pet| pet.current_monitor().ok().flatten())
+            {
+                window.set_position(*monitor.position())?;
+            }
+            window.set_fullscreen(true)?;
+            window.show()?;
+            window.set_focus()
+        })
+        .map_err(|error| error.to_string());
+        let _ = sender.send(result);
+    })
+    .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || receiver.recv().map_err(|error| error.to_string())?)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn close_holiday_card_window(app: AppHandle) -> Result<(), String> {
+    let on_main = app.clone();
+    app.run_on_main_thread(move || {
+        if let Some(window) = on_main.get_webview_window("holiday-card") {
+            let _ = window.destroy();
+        }
+    })
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

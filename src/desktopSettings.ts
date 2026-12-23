@@ -39,7 +39,7 @@ interface DesktopUpdateStatus {
   checking: boolean;
 }
 
-const DYNAMIC_HOSTS = new Set(['preset-list', 'state-3d-group', 'peck-custom-list']);
+const DYNAMIC_HOSTS = new Set(['preset-list', 'state-3d-group', 'peck-custom-list', 'winter-letters', 'wardrobe-note', 'tuft-hint']);
 
 function attributes(element: Element, isRoot = false): Record<string, string> {
   const result: Record<string, string> = {};
@@ -79,7 +79,7 @@ export function captureSettingsView(root: Element, cache: Map<string, string>, r
       cache.set(key, encoded);
       elements.push(state);
     }
-    if (DYNAMIC_HOSTS.has(element.id)) {
+    if (DYNAMIC_HOSTS.has(element.id) || element.hasAttribute('data-audio-info')) {
       const children = Array.from(element.childNodes, serializeNode);
       const dynamicKey = `${key}:children`;
       const encodedChildren = JSON.stringify(children);
@@ -232,6 +232,14 @@ export async function mountDesktopSettings(): Promise<void> {
     await refreshUpdate();
   };
   let recording = false;
+  let choosingColor = false;
+  app.addEventListener('click', event => {
+    if (event.target instanceof HTMLInputElement && event.target.type === 'color') {
+      choosingColor = true;
+      // Native color dialogs can temporarily take focus from the settings window.
+      window.setTimeout(() => { if (document.hasFocus()) choosingColor = false; }, 500);
+    }
+  });
   let filePicker: { button: HTMLButtonElement; scrollTop: number } | null = null;
   let draggedPreset = '';
   let revision = 0;
@@ -255,19 +263,7 @@ export async function mountDesktopSettings(): Promise<void> {
     else if (data.bubbleTheme) put('bubbleTheme', data.bubbleTheme);
     else if (data.tuft) put('appearance.tuftStyle', data.tuft);
     else if (data.tail) put('appearance.tailStyle', data.tail);
-    else if (data.mephistoEye) {
-      const eyes: Record<string, [string, string]> = {
-        'dark-ruby': ['#e0364a', '#111015'],
-        'dark-crimson': ['#eceae4', '#8e1628'],
-        'white-crimson': ['#f5f6fa', '#7f1328'],
-        'white-ruby': ['#f5f6fa', '#e0364a'],
-      };
-      const colors = eyes[data.mephistoEye];
-      if (colors) {
-        put('appearance.scleraColor', colors[0]);
-        put('appearance.pupilColor', colors[1]);
-      }
-    } else if (data.fixedAudioBtn) {
+    else if (data.fixedAudioBtn) {
       patch[`audio.fixed.${data.fixedAudioBtn}`] = JSON.stringify(element.getAttribute('aria-checked') !== 'true');
     } else if (data.customAudioBtn) {
       patch[`audio.enabled.${data.customAudioBtn}`] = JSON.stringify(element.getAttribute('aria-checked') !== 'true');
@@ -296,7 +292,16 @@ export async function mountDesktopSettings(): Promise<void> {
     if (payload.revision <= revision) return;
     revision = payload.revision;
     const menu = app.firstElementChild;
-    if (menu) applyViewPatch(menu, payload);
+    if (menu) {
+      const prompt = menu.querySelector<HTMLElement>('.tree-prompt')!;
+      const wasHidden = prompt.hidden;
+      applyViewPatch(menu, payload);
+      if (wasHidden && !prompt.hidden) {
+        prompt.querySelector<HTMLButtonElement>('[data-tree-action=keep]')?.focus({ preventScroll: true });
+      } else if (!wasHidden && prompt.hidden) {
+        menu.querySelector<HTMLButtonElement>('[data-piece=treeDesk]')?.focus({ preventScroll: true });
+      }
+    }
     recording = payload.recording;
   }, { target: 'settings' });
   // The menu can read the persisted model itself before the main window sends
@@ -415,15 +420,23 @@ export async function mountDesktopSettings(): Promise<void> {
   app.addEventListener('cancel', finishFilePicker, true);
   window.addEventListener('contextmenu', event => event.preventDefault());
   window.addEventListener('keydown', (event) => {
+    const prompt = app.querySelector('.tree-prompt:not([hidden])');
+    if (prompt && event.key === 'Tab') {
+      event.preventDefault();
+      const target = document.activeElement?.matches('[data-tree-action=keep]') ? 'hide' : 'keep';
+      prompt.querySelector<HTMLButtonElement>(`[data-tree-action=${target}]`)?.focus();
+      return;
+    }
     if (event.key === 'Escape' || recording) {
       event.preventDefault();
       send(recording ? { type: 'key', code: event.code } : { type: 'close' });
     }
   });
   window.addEventListener('blur', () => {
-    if (!recording && !filePicker) send({ type: 'close' });
+    if (!recording && !filePicker && !choosingColor) send({ type: 'close' });
   });
   window.addEventListener('focus', () => {
+    choosingColor = false;
     void emitTo('main', 'settings-ready');
     if (displayedUpdateStatus.state === 'current' || displayedUpdateStatus.state === 'available') {
       void refreshUpdate();

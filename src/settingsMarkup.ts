@@ -1,4 +1,18 @@
+import { colorLabels } from './appearance';
 import { APP_VERSION } from './releases';
+import { wardrobeMarkup } from './wardrobe';
+
+function voiceRow(channel: 'song' | 'caw', label: string) {
+  return `<div class="voice-volume">
+    <label class="toggle-label" for="${channel}-volume">${label}</label>
+    <input id="${channel}-volume" class="kuro-slider" type="range" min="0" max="100" value="100" aria-label="${label}音量" />
+    <button id="${channel}-volume-reset" type="button" class="kuro-val-pill kuro-reset-value"
+      aria-label="恢复${label}音量到 100%" title="恢复 100%">100%</button>
+    <button class="kuro-toggle-row active" data-custom-audio-btn="${channel}" type="button" role="switch" aria-label="${label}" aria-checked="true">
+      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+    </button>
+  </div>`;
+}
 
 export function settingsMarkup(): string {
   return `        <aside class="settings-popover kuro-menu collapsed" id="settings-popover">
@@ -25,13 +39,16 @@ export function settingsMarkup(): string {
             </div>
           </header>
 
-          <!-- 3-Tab Segmented Bar: 外观 | 互动 | 系统 -->
           <nav class="kuro-tabs" role="tablist">
             <button class="kuro-tab active" data-tab="appearance" type="button" role="tab">
               <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 3l1.9 4.6L19 9.5l-4.2 3.1L16 17.8 12 15l-4 2.8 1.2-5.2L5 9.5l5.1-1.9L12 3z"></path>
               </svg>
               <span>外观</span>
+            </button>
+            <button class="kuro-tab" data-tab="wardrobe" type="button" role="tab">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 6a3 3 0 1 1 3 3v2L2 18v1h20v-1l-10-7"/></svg>
+              <span>衣柜</span>
             </button>
             <button class="kuro-tab" data-tab="interact" type="button" role="tab">
               <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -56,19 +73,21 @@ export function settingsMarkup(): string {
           <nav class="web-settings-tabs" aria-label="网页设置">
             <button type="button" class="active" data-web-tab="interact" aria-selected="true">互动</button>
             <button type="button" data-web-tab="style" aria-selected="false">样式</button>
+            <button type="button" data-web-tab="wardrobe" aria-selected="false">衣柜</button>
             <button type="button" data-web-tab="audio" aria-selected="false">声音</button>
             <button type="button" data-web-tab="peck" aria-selected="false">啄键</button>
             <button type="button" data-web-tab="privacy" aria-selected="false">隐私</button>
           </nav>
 
           <div class="popover-body kuro-body">
+            ${wardrobeMarkup()}
             <!-- ==================== TAB 1: 外观 ==================== -->
             <div class="deck-pane kuro-pane" data-pane="appearance">
               <section class="kuro-card" data-web-group="look" data-web-card="look">
                 <div class="kuro-card-head">
                   <span class="kuro-card-title-group">
-                    <span class="kuro-card-title">角色外观</span>
-                    <span class="kuro-badge" id="preset-count">2</span>
+                    <span class="kuro-card-title">桌宠外观</span>
+                    <span class="kuro-badge" id="preset-count">3</span>
                   </span>
                 </div>
                 <div class="kuro-preset-grid" id="preset-list"></div>
@@ -77,19 +96,28 @@ export function settingsMarkup(): string {
               <section class="kuro-card collapsible-section" data-collapse-card="dress" data-web-group="look" data-web-card="dress">
                 <button class="kuro-card-head kuro-collapse-head" data-collapse-toggle="dress" type="button" aria-expanded="true">
                   <span class="kuro-card-title-group">
-                    <span class="kuro-card-title">装扮与五官</span>
+                    <span class="kuro-card-title">五官与羽色</span>
                   </span>
                   <svg class="kuro-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
                 </button>
                 <div class="kuro-collapse-body">
-                  <div class="kuro-row" id="mephisto-eye-row">
-                    <span class="kuro-label">眼眸配色</span>
-                    <div class="kuro-seg seg-2" id="mephisto-eye-presets">
-                      <button class="kuro-seg-btn" data-mephisto-eye="dark-ruby" type="button">红眼黑瞳</button>
-                      <button class="kuro-seg-btn active" data-mephisto-eye="dark-crimson" type="button">白眼深红</button>
-                      <button class="kuro-seg-btn" data-mephisto-eye="white-ruby" type="button">白眼红瞳</button>
-                      <button class="kuro-seg-btn" data-mephisto-eye="white-crimson" type="button">白眼深红</button>
-                    </div>
+                  <div class="palette-grid">
+                    ${Object.entries(colorLabels).map(([key, label]) => {
+                      const link = key === 'tuftColor' ? 'tuftLinked' : key === 'tailColor' ? 'tailLinked' : '';
+                      return `<div class="palette-field">
+                        <input type="color" aria-label="${label}颜色" data-color-key="${key}" />
+                        <div>${label}${link ? `<button type="button" data-link-key="${link}" aria-label="${label}跟随主体颜色" aria-pressed="true">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                            <path d="M10 7l2-2a5 5 0 0 1 7 7l-2 2M14 17l-2 2a5 5 0 0 1-7-7l2-2"/>
+                            <path class="chain" d="M9 15l6-6"/><path class="split" d="M3 3l18 18"/>
+                          </svg>
+                        </button>` : ''}</div>
+                      </div>`;
+                    }).join('')}
+                  </div>
+                  <div class="palette-footer">
+                    <span id="tuft-hint"></span>
+                    <button type="button" id="reset-palette">↺ 恢复本款配色</button>
                   </div>
                   <div class="kuro-slider-block" id="pupil-control">
                     <div class="kuro-card-head">
@@ -159,8 +187,8 @@ export function settingsMarkup(): string {
                   <div class="kuro-row">
                     <span class="kuro-label">键鼠配色</span>
                     <div class="kuro-seg seg-2">
-                      <button class="kuro-seg-btn active" data-theme="retro" type="button">奶白复古橙</button>
-                      <button class="kuro-seg-btn" data-kb-mode="follow" type="button">随角色色</button>
+                      <button class="kuro-seg-btn active" data-theme="ruby" type="button">绯红宝石</button>
+                      <button class="kuro-seg-btn" data-kb-mode="follow" type="button">跟随桌宠</button>
                     </div>
                   </div>
                   <div class="kuro-row hidden" id="kb-follow-variants">
@@ -272,14 +300,8 @@ export function settingsMarkup(): string {
                     <span class="toggle-label">状态</span>
                     <span class="toggle-track"><span class="toggle-thumb"></span></span>
                   </button>
-                  <button class="kuro-toggle-row active" data-custom-audio-btn="song" type="button" role="switch" aria-checked="true">
-                    <span class="toggle-label">唱歌</span>
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                  </button>
-                  <button class="kuro-toggle-row active" data-custom-audio-btn="caw" type="button" role="switch" aria-checked="true">
-                    <span class="toggle-label">双击</span>
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                  </button>
+                  ${voiceRow('song', '唱歌')}
+                  ${voiceRow('caw', '双击')}
                   <div class="kuro-divider"></div>
                   <div class="audio-grid">
                     <div class="audio-item">

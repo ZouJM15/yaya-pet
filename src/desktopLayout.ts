@@ -1,7 +1,7 @@
 interface Rectangle { x: number; y: number; width: number; height: number }
 
 export function placeDesktopSettings(pet: Rectangle, work: Rectangle, dpi: number): Rectangle {
-  const width = Math.min(work.width, Math.round(336 * dpi));
+  const width = Math.min(work.width, Math.round(306 * dpi));
   const height = Math.min(work.height, Math.round(460 * dpi));
   const gap = Math.round(8 * dpi);
   const right = work.x + work.width;

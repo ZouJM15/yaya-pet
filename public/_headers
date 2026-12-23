@@ -7,9 +7,3 @@
 
 /downloads/windows-x64.json
   Cache-Control: no-store
-
-/downloads/macos.json
-  Cache-Control: no-store
-
-/downloads/yaya-pet-macos-universal.dmg
-  Cache-Control: no-cache

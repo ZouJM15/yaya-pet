@@ -82,8 +82,12 @@ fn download(path: &str, limit: usize) -> Result<Vec<u8>, String> {
             PCWSTR::null(), PCWSTR::null(), 0,
         ))?;
         WinHttpSetTimeouts(session.0, 5000, 10000, 10000, 20000).map_err(http)?;
+        #[cfg(feature = "testyaya")]
+        let host = w!("testyaya.jamiezou.cn");
+        #[cfg(not(feature = "testyaya"))]
+        let host = w!("yaya.jamiezou.cn");
         let connection = HttpHandle::new(WinHttpConnect(
-            session.0, w!("yaya.jamiezou.cn"), 443, 0,
+            session.0, host, 443, 0,
         ))?;
         let path = HSTRING::from(path);
         let request = HttpHandle::new(WinHttpOpenRequest(
