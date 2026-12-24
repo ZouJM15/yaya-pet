@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300" fill="none">
+  <defs>
+    <linearGradient id="foil" x1="0" y1="0" x2=".9" y2="1">
+      <stop stop-color="#b87b42"/><stop offset=".27" stop-color="#ffe6a0"/>
+      <stop offset=".48" stop-color="#d49b55"/><stop offset=".68" stop-color="#fff0bc"/>
+      <stop offset="1" stop-color="#b27637"/>
+    </linearGradient>
+    <linearGradient id="vane" x1="0" y1="0" x2="1" y2=".2">
+      <stop stop-color="#f1c071"/><stop offset=".42" stop-color="#ffeab0"/>
+      <stop offset=".5" stop-color="#ad6d38"/><stop offset=".83" stop-color="#f4ca7a"/>
+      <stop offset="1" stop-color="#ffe6aa"/>
+    </linearGradient>
+    <path id="corner" d="M12 61V33Q33 33 33 12H76M12 22Q22 22 22 12M16 40Q40 40 40 16M18 28l7-3 3-7-7 3Z"/>
+    <path id="spark" d="M0 -7Q.7 -1 4.5 0Q.7 1 0 7Q-.7 1 -4.5 0Q-.7 -1 0 -7Z"/>
+    <path id="plume" d="M-2 58Q-17 55-23 39L-14 44Q-26 34-27 17L-16 26Q-30 8-27-15Q-26-31-20-47L-16-29Q-18-53-10-68Q-4-82 11-97Q12-76 19-57Q24-43 22-27L13-13L23-21Q26-9 23 1L14 12L23 6Q22 28 8 43L16 39Q12 51 2 58L4 48Z"/>
+    <clipPath id="clip"><use href="#plume"/></clipPath>
+  </defs>
+  <g stroke="url(#foil)" stroke-width=".9">
+    <rect x="5" y="5" width="190" height="290" rx="10"/>
+    <rect x="9" y="9" width="182" height="282" rx="7" stroke-width=".4"/>
+    <use href="#corner"/><use href="#corner" transform="translate(200 0) scale(-1 1)"/>
+    <use href="#corner" transform="translate(200 300) scale(-1 -1)"/>
+    <use href="#corner" transform="translate(0 300) scale(1 -1)"/>
+    <path d="M46 86Q100 24 154 86M46 214Q100 276 154 214" opacity=".55"/>
+    <ellipse cx="100" cy="150" rx="64" ry="86" stroke-dasharray="1 4" opacity=".8"/>
+  </g>
+  <g fill="url(#foil)">
+    <use href="#spark" x="100" y="34"/><use href="#spark" x="100" y="266"/>
+    <use href="#spark" x="49" y="119"/><use href="#spark" x="143" y="180"/>
+    <use href="#spark" x="80" y="81"/><use href="#spark" x="114" y="215"/>
+    <circle cx="57" cy="137" r="1.3"/><circle cx="152" cy="151" r="1.3"/>
+    <circle cx="66" cy="101" r="1"/><circle cx="128" cy="202" r="1"/>
+    <path d="M64 34l25-1v2Zm72 0-25-1v2ZM64 266l25-1v2Zm72 0-25-1v2Z"/>
+  </g>
+  <g transform="translate(101 157) rotate(27)">
+    <use href="#plume" fill="url(#vane)"/>
+    <g clip-path="url(#clip)" stroke="#773138" stroke-width=".8" opacity=".8">
+      <path d="M-14-71Q-9-49 2-35Q13-54 13-81M-19-66Q-13-38 1-28Q16-44 15-73M-22-58Q-17-34 0-21Q17-37 18-63M-25-49Q-16-26 0-14Q18-28 22-55M-27-42Q-17-17 0-8Q19-23 23-46M-29-34Q-19-10 0-2Q20-16 26-40M-30-27Q-17-4 0 4Q19-7 26-31M-30-20Q-18 1 0 10Q21-3 27-23M-30-13Q-19 7 0 16Q18 7 28-15M-30-6Q-19 15 0 22Q20 12 28-8M-30 1Q-18 21 0 28Q17 21 28-1M-30 10Q-18 27 0 34Q17 26 28 8M-28 18Q-17 35 0 40Q15 33 27 16M-27 27Q-15 42 0 46Q13 41 22 26M-25 36Q-15 48 0 52Q11 47 19 36"/>
+    </g>
+    <path d="M10-91Q-5-41 2 36L1 59Q-8-40 10-91Z" fill="#65202b"/>
+    <path d="M10-91Q-5-31 4 61L3 86Q3 90 0 86Q-6-33 10-91Z" fill="url(#foil)"/>
+    <path d="M0 59Q-9 55-11 49M4 58Q13 52 14 46" stroke="#efc67d"/>
+  </g>
+</svg>

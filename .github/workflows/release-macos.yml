@@ -4,10 +4,10 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: ['codex/release-v*', 'codex/macos-test-v*']
+    branches: ['codex/release-v*', 'codex/macos-test-v*', 'gemini/macos-test-v*']
 
 concurrency:
-  group: macos-release
+  group: ${{ (startsWith(github.ref_name, 'codex/macos-test-v') || startsWith(github.ref_name, 'gemini/macos-test-v')) && github.ref || 'macos-release' }}
   cancel-in-progress: false
 
 permissions:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ (startsWith(github.ref_name, 'codex/macos-test-v') || startsWith(github.ref_name, 'gemini/macos-test-v')) && 'macos-15-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,20 +36,32 @@ jobs:
           YAYA_MACOS_UPDATER_PUBLIC_KEY: ${{ vars.YAYA_MACOS_UPDATER_PUBLIC_KEY }}
         run: |
           node -e "const c=require('./src-tauri/tauri.macos.conf.json').plugins?.updater; if (!c || typeof c.pubkey !== 'string' || !Array.isArray(c.endpoints) || !c.endpoints.includes('https://yaya.jamiezou.cn/downloads/macos.json')) process.exit(1)"
-          if [[ "$GITHUB_REF_NAME" == codex/macos-test-v* ]]; then
+          git rm -r --ignore-unmatch -- public/downloads
+          args=()
+          origin=https://yaya.jamiezou.cn
+          if [[ "$GITHUB_REF_NAME" == codex/macos-test-v* || "$GITHUB_REF_NAME" == gemini/macos-test-v* ]]; then
             test -n "$YAYA_MACOS_UPDATER_PUBLIC_KEY"
+            origin=https://testyaya.jamiezou.cn
+            args+=(--features testyaya)
           fi
+          echo "UPDATE_ORIGIN=$origin" >> "$GITHUB_ENV"
+          config=$(jq -c --arg url "$origin/downloads/macos.json" '.plugins.updater.endpoints = [$url]' src-tauri/tauri.macos.conf.json)
           version=$(node -p "require('./package.json').version")
-          rm -rf public/downloads
-          npm run tauri -- build --target universal-apple-darwin --bundles app --config src-tauri/tauri.macos.conf.json
+          npm run tauri -- build --target universal-apple-darwin --bundles app --config "$config" "${args[@]}"
           app_path="src-tauri/target/universal-apple-darwin/release/bundle/macos/鸦鸦桌宠.app"
           test -d "$app_path"
+          node scripts/check-desktop-assets.mjs
+          lipo "$app_path/Contents/MacOS/yaya-pet" -verify_arch arm64 x86_64
+          if find "$app_path" \( -name downloads -o -iname '*.dmg' -o -iname '*.app.tar.gz' -o -iname '*.exe' -o -iname '*.msi' \) -print | grep .; then
+            echo "Unexpected embedded download in app" >&2
+            exit 1
+          fi
           bash scripts/macos-codesign.sh "$app_path"
           if [[ -n "$YAYA_MACOS_UPDATER_PUBLIC_KEY" ]]; then
             archive="yaya-pet-v${version}-macos-universal.app.tar.gz"
             tar -czf "$archive" -C "$(dirname "$app_path")" "$(basename "$app_path")"
           fi
-          mkdir -p dmg_staging
+          mkdir dmg_staging
           cp -R "$app_path" dmg_staging/
           ln -s /Applications dmg_staging/Applications
           cp 'scripts/鸦鸦桌宠安装教程.txt' dmg_staging/
@@ -83,6 +95,9 @@ jobs:
           mkdir -p "$mount_point" "$(dirname "$installed_app")"
           hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$dmg"
           ditto "$mount_point/鸦鸦桌宠.app" "$installed_app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$installed_app/Contents/Info.plist")" = "$version"
+          test "$(find "$mount_point" -type d -name '*.app' | wc -l | tr -d ' ')" = 1
+          test -z "$(find "$mount_point" \( -name downloads -o -iname '*.dmg' -o -iname '*.app.tar.gz' -o -iname '*.exe' -o -iname '*.msi' -o -iname '*.pkg' \) -print -quit)"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$installed_app/Contents/Info.plist")
           "$installed_app/Contents/MacOS/$executable" > "$diagnostics/cold-start-stdout.log" 2>&1 &
           app_pid=$!
@@ -121,10 +136,10 @@ jobs:
           (temp / 'yaya-updater.pub').write_bytes(public_key)
           (temp / 'yaya-updater.minisig').write_bytes(signature)
           PY
-          brew install minisign
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install minisign
           minisign -Vm "$archive" -p "$RUNNER_TEMP/yaya-updater.pub" -x "$RUNNER_TEMP/yaya-updater.minisig"
           jq -n --arg version "$version" \
-            --arg url "https://yaya.jamiezou.cn/downloads/$archive" \
+            --arg url "$UPDATE_ORIGIN/downloads/$archive" \
             --rawfile signature "$archive.sig" \
             '{version:$version, platforms:{"darwin-aarch64":{url:$url,signature:($signature|rtrimstr("\n"))}, "darwin-x86_64":{url:$url,signature:($signature|rtrimstr("\n"))}}}' > macos.json
       - uses: actions/upload-artifact@v4

@@ -22,6 +22,8 @@ export class SoundEffectsSynth {
   private ctx: AudioContext | null = null;
   private output: GainNode | null = null;
   private volume = 1;
+  private voiceVolumes = { song: 1, caw: 1 };
+  private voiceOutputs: Partial<Record<'song' | 'caw', GainNode>> = {};
   private noiseBuffer: AudioBuffer | null = null;
   private unlockBound = false;
   private deviceWatcherBound = false;
@@ -110,8 +112,14 @@ export class SoundEffectsSynth {
     return ctx;
   }
 
-  public getOutputNode(): GainNode | null {
-    return this.ensureContext() ? this.output : null;
+  public setVoiceVolume(channel: 'song' | 'caw', value: number): void {
+    this.voiceVolumes[channel] = value;
+    const node = this.voiceOutputs[channel];
+    if (node) node.gain.setTargetAtTime(value, node.context.currentTime, .015);
+  }
+
+  public getVoiceOutput(channel: 'song' | 'caw') {
+    return this.voiceOutputs[channel];
   }
 
   public touchActivity(): void {
@@ -131,6 +139,7 @@ export class SoundEffectsSynth {
     const ctx = this.ctx;
     this.ctx = null;
     this.output = null;
+    this.voiceOutputs = {};
     this.noiseBuffer = null;
     this.lastHealthRealMs = 0;
     this.lastHealthCtxTime = 0;
@@ -225,6 +234,12 @@ export class SoundEffectsSynth {
       const output = ctx.createGain();
       output.gain.value = this.volume;
       output.connect(ctx.destination);
+      for (const channel of ['song', 'caw'] as const) {
+        const node = ctx.createGain();
+        node.gain.value = this.voiceVolumes[channel];
+        node.connect(output);
+        this.voiceOutputs[channel] = node;
+      }
       ctx.onstatechange = () => {
         if (this.ctx !== ctx) return;
         const state = ctx.state as string;
@@ -272,7 +287,8 @@ export class SoundEffectsSynth {
     startTime: number,
     duration: number,
     peakGain: number,
-    attack = 0.008
+    attack = 0.008,
+    destination = this.output!
   ): void {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -285,7 +301,7 @@ export class SoundEffectsSynth {
     gain.gain.linearRampToValueAtTime(peakGain, startTime + Math.min(attack, duration * 0.4));
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
     osc.connect(gain);
-    gain.connect(this.output!);
+    gain.connect(destination);
     osc.start(startTime);
     osc.stop(startTime + duration + 0.01);
   }
@@ -438,8 +454,8 @@ export class SoundEffectsSynth {
     // Cute double "peep-peep!" chick chirp
     const jitter = 0.96 + Math.random() * 0.08;
     for (const offset of [0, 0.13]) {
-      this.playTone(ctx, 'sine', 1650 * jitter, 2450 * jitter, t + offset, 0.075, 0.085, 0.006);
-      this.playTone(ctx, 'sine', 2450 * jitter, 1950 * jitter, t + offset + 0.045, 0.05, 0.055, 0.004);
+      this.playTone(ctx, 'sine', 1650 * jitter, 2450 * jitter, t + offset, 0.075, 0.085, 0.006, this.voiceOutputs.caw);
+      this.playTone(ctx, 'sine', 2450 * jitter, 1950 * jitter, t + offset + 0.045, 0.05, 0.055, 0.004, this.voiceOutputs.caw);
     }
   }
 
@@ -459,7 +475,7 @@ export class SoundEffectsSynth {
     gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(this.output!);
+    gain.connect(this.voiceOutputs.caw!);
     osc.start(t);
     osc.stop(t + 0.28);
   }
@@ -480,8 +496,8 @@ export class SoundEffectsSynth {
       [2.82, 1568.0, 0.38],
     ];
     for (const [offset, freq, dur] of melody) {
-      this.playTone(ctx, 'sine', freq * 0.96, freq, t + offset, dur, 0.068, 0.014);
-      this.playTone(ctx, 'sine', freq * 2, freq * 2, t + offset, dur * 0.65, 0.018, 0.01);
+      this.playTone(ctx, 'sine', freq * 0.96, freq, t + offset, dur, 0.068, 0.014, this.voiceOutputs.song);
+      this.playTone(ctx, 'sine', freq * 2, freq * 2, t + offset, dur * 0.65, 0.018, 0.01, this.voiceOutputs.song);
     }
   }
 
@@ -500,8 +516,8 @@ export class SoundEffectsSynth {
       [2.80, 587.33, 0.38],
     ];
     for (const [offset, freq, dur] of melody) {
-      this.playTone(ctx, 'triangle', freq * 0.97, freq, t + offset, dur, 0.062, 0.016);
-      this.playTone(ctx, 'sine', freq * 2, freq * 2, t + offset, dur * 0.6, 0.014, 0.012);
+      this.playTone(ctx, 'triangle', freq * 0.97, freq, t + offset, dur, 0.062, 0.016, this.voiceOutputs.song);
+      this.playTone(ctx, 'sine', freq * 2, freq * 2, t + offset, dur * 0.6, 0.014, 0.012, this.voiceOutputs.song);
     }
   }
 }

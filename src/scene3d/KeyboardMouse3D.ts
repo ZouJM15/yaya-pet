@@ -343,6 +343,7 @@ export class KeyboardMouse3D {
   private dragSwayVelX = 0;
   private dragSwayVelY = 0;
 
+  public readonly deskPropAnchor = new THREE.Group();
   private readonly tmpVec = new THREE.Vector3();
 
   constructor() {
@@ -354,7 +355,13 @@ export class KeyboardMouse3D {
     this.mouseMoveGroup.add(this.mouseTiltGroup);
     this.root.add(this.mousePivot);
 
+    this.deskPropAnchor.name = 'DeskPropAnchor';
+    this.root.add(this.deskPropAnchor);
+
     this.buildMouse();
+    // Release previous theme's keycap legend textures so GPU/WebView2 memory stays flat across theme switches.
+    for (const tex of legendTextureCache.values()) tex.dispose();
+    legendTextureCache.clear();
     this.rebuildKeyboard();
     this.applyOrientation();
   }
@@ -378,6 +385,9 @@ export class KeyboardMouse3D {
   public setLayout(id: KeyboardLayoutId): void {
     if (this.layoutId === id) return;
     this.layoutId = id;
+    // Release previous theme's keycap legend textures so GPU/WebView2 memory stays flat across theme switches.
+    for (const tex of legendTextureCache.values()) tex.dispose();
+    legendTextureCache.clear();
     this.rebuildKeyboard();
     this.applyOrientation();
   }
@@ -419,6 +429,9 @@ export class KeyboardMouse3D {
     } else {
       this.activePalette = buildKeyPalette('#b02334', variant, false);
     }
+    // Release previous theme's keycap legend textures so GPU/WebView2 memory stays flat across theme switches.
+    for (const tex of legendTextureCache.values()) tex.dispose();
+    legendTextureCache.clear();
     this.rebuildKeyboard();
     this.applyMousePalette();
     this.applyOrientation();
@@ -746,6 +759,9 @@ export class KeyboardMouse3D {
     this.mousePivot.position.set(mouseX, 0.015, this.keyboardPivot.position.z - 0.12);
     // Rotate the mouse toward the same user as the keyboard without changing sides.
     this.mousePivot.rotation.y = facingMephisto ? Math.PI - 0.10 : -0.10;
+
+    this.deskPropAnchor.position.set(1.22, 0, -1.26);
+    this.deskPropAnchor.scale.setScalar(1.52);
 
     this.root.updateMatrixWorld(true);
   }

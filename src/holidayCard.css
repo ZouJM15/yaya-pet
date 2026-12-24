@@ -1,0 +1,490 @@
+.holiday-backdrop {
+  outline: none;
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  /* Keep the transparent desktop window dimmed without resampling the backdrop on hover. */
+  background: rgba(8, 10, 16, 0.56);
+  animation: holiday-fade-in 0.32s ease-out both;
+}
+
+.holiday-shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Minimalist × close button positioned cleanly near the top-right of the card */
+.holiday-close {
+  position: absolute;
+  top: -18px;
+  right: -52px;
+  z-index: 20;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(235, 214, 174, 0.48);
+  background: rgba(16, 18, 25, 0.68);
+  color: #f6ead4;
+  font: 300 20px/1 system-ui, sans-serif;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.16s ease, right 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.holiday-close:hover {
+  background-color: rgba(140, 22, 43, 0.85);
+}
+
+/* Shift close button gracefully with the right edge when the bi-fold opens */
+.holiday-shell.is-open .holiday-close {
+  right: calc(-50% - 42px);
+}
+
+.holiday-stage {
+  perspective: 1800px;
+  position: relative;
+  width: min(340px, 50vw - 48px);
+  max-height: calc(100dvh - 56px);
+  aspect-ratio: 2 / 3;
+  animation: holiday-card-rise 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.holiday-book {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.82s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.holiday-book.is-open {
+  transform: translateX(50%);
+}
+
+.holiday-tilt {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Cold-press cotton paper texture */
+.holiday-paper {
+  position: relative;
+  background: #f6f4f0;
+  overflow: hidden;
+}
+
+.holiday-paper::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.34;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.52'/%3E%3C/svg%3E");
+  mix-blend-mode: multiply;
+  z-index: 3;
+}
+
+/* Right Inner Page */
+.holiday-right-page {
+  position: absolute;
+  inset: 0;
+  border-radius: 0 10px 10px 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 22px;
+  box-sizing: border-box;
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.42),
+    inset 1px 0 0 rgba(120, 106, 90, 0.24),
+    inset 6px 0 8px -5px rgba(60, 50, 40, 0.14);
+}
+
+.holiday-letter-sheet {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  background: #f5ede2;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(196, 175, 148, 0.28);
+  padding: 3% 4%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  isolation: isolate;
+}
+
+/* Multiply the black ink onto the existing cotton paper, including the signature. */
+.holiday-handwriting,
+.holiday-signature-img {
+  display: block;
+  height: auto;
+  mix-blend-mode: multiply;
+  user-select: none;
+  pointer-events: none;
+}
+
+.holiday-handwriting {
+  width: 100%;
+  flex: none;
+  margin-top: auto;
+}
+
+.holiday-sign-row {
+  width: 100%;
+  margin: -9% 0 auto;
+  flex: none;
+}
+
+.holiday-signature-img {
+  width: 21%;
+  margin-left: 73%;
+}
+
+.holiday-star-emblem {
+  width: 24px;
+  height: 24px;
+  margin-top: -24px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 4px rgba(138, 102, 36, 0.26));
+}
+
+/* Right-edge Bookmark Gift Tab (attached outside the right page, revealed when card opens) */
+.holiday-gift-bookmark {
+  position: absolute;
+  top: 76px;
+  right: -34px;
+  z-index: 4;
+  display: flex;
+  align-items: flex-start;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-10px);
+  transition: opacity 0.35s ease 0.35s, transform 0.35s ease 0.35s;
+}
+
+.holiday-book.is-open .holiday-gift-bookmark {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+.holiday-gift-tab {
+  width: 34px;
+  height: 46px;
+  padding: 0;
+  border-radius: 0 10px 10px 0;
+  border: 1px solid rgba(226, 196, 138, 0.62);
+  border-left: none;
+  background: linear-gradient(180deg, #981830 0%, #6f0f21 100%);
+  color: #fae6be;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 6px 8px 20px rgba(0, 0, 0, 0.32);
+  transition: box-shadow 0.16s ease;
+}
+
+.holiday-gift-tab svg {
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+.holiday-gift-tab:hover {
+  box-shadow: 6px 8px 20px rgba(0, 0, 0, 0.32), inset 0 0 0 24px rgba(255, 148, 128, 0.16);
+}
+
+.holiday-gift-drawer {
+  position: absolute;
+  top: 0;
+  right: 40px;
+  width: 176px;
+  padding: 14px 14px 12px;
+  border-radius: 0 12px 12px 12px;
+  background: linear-gradient(160deg, #1b161b 0%, #271820 100%);
+  border: 1px solid rgba(232, 204, 148, 0.52);
+  color: #f6e8cf;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  font-family: system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  opacity: 0;
+  transform: translateX(-12px) scale(0.96);
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.holiday-gift-bookmark.is-expanded .holiday-gift-drawer {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  pointer-events: auto;
+}
+
+.holiday-gift-drawer h4 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: #e6c687;
+  font-weight: 600;
+}
+
+.holiday-gift-drawer ul {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.holiday-gift-drawer li b {
+  color: #fae0a4;
+}
+
+.holiday-gift-status {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 214, 152, 0.58);
+  background: linear-gradient(135deg, #f5e2b5 0%, #dec080 55%, #f1daa2 100%);
+  color: #24140d;
+  font: 600 11.5px system-ui, 'PingFang SC', sans-serif;
+  text-align: center;
+  cursor: pointer;
+}
+
+.holiday-gift-status.is-claimed {
+  background: rgba(255, 245, 224, 0.08);
+  border-color: rgba(226, 199, 148, 0.3);
+  color: #dfd0b6;
+  cursor: default;
+}
+
+.holiday-flip {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 10px;
+}
+
+.holiday-flip[aria-expanded="true"] {
+  transform: translateX(-50%);
+}
+
+.holiday-flip:focus-visible {
+  outline: 2px solid #f2e8dc;
+  outline-offset: 4px;
+}
+
+@media (max-width: 767px) {
+  .holiday-stage {
+    width: min(340px, 100vw - 86px);
+  }
+  .holiday-stage .holiday-book.is-open { transform: none; }
+  .holiday-shell .holiday-close,
+  .holiday-shell.is-open .holiday-close { right: -38px; }
+  .holiday-flip[aria-expanded="true"] {
+    inset: 0 auto auto 100%;
+    width: 34px;
+    height: 34px;
+    transform: translateY(28px);
+    color: #f6ead4;
+    background: #241a20;
+    font-size: 20px;
+  }
+  .holiday-flip[aria-expanded="true"]::after { content: '↶'; }
+}
+
+@media (max-width: 740px), (max-height: 560px) {
+  .holiday-right-page { padding: 10px; }
+  .holiday-gift-bookmark { top: 66px; }
+}
+
+/* Hinged Cover Leaf */
+.holiday-cover-leaf {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  transition: transform 0.82s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 5;
+}
+
+.holiday-book.is-open .holiday-cover-leaf {
+  transform: rotateY(-168deg);
+}
+
+.holiday-cover-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.holiday-cover-front {
+  border-radius: 0 10px 10px 0;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow:
+    0 26px 64px rgba(0, 0, 0, 0.54);
+}
+
+.holiday-cover-front img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+}
+
+.holiday-cover-front::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at var(--gx, 32%) var(--gy, 22%),
+    rgba(255, 248, 224, 0.22) 0%,
+    rgba(255, 240, 200, 0.06) 36%,
+    transparent 68%
+  );
+}
+
+/* Left Inner Page: click anywhere on the emblem page to close back to cover */
+.holiday-cover-inside {
+  transform: rotateY(180deg);
+  border-radius: 10px 0 0 10px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow:
+    -10px 22px 52px rgba(0, 0, 0, 0.32),
+    inset -1px 0 0 rgba(255, 255, 255, 0.72),
+    inset -6px 0 8px -5px rgba(60, 50, 40, 0.12);
+}
+
+.holiday-left-crest {
+  position: relative;
+  z-index: 2;
+  width: 146px;
+  height: 146px;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 10px rgba(40, 34, 28, 0.14));
+  transition: transform 0.2s ease;
+}
+
+.holiday-cover-inside:hover .holiday-left-crest {
+  transform: scale(1.03);
+}
+
+@keyframes holiday-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes holiday-card-rise {
+  from { opacity: 0; transform: translateY(18px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.winter-choice {
+  position: relative;
+  width: min(86vw, 720px);
+  text-align: center;
+  color: #fff1d6;
+  font-family: "Microsoft YaHei", sans-serif;
+}
+.winter-choice .holiday-close { top: 0; right: 0; }
+.winter-choice h2 { font: 500 clamp(15px, 4vw, 26px)/34px KaiTi, serif; margin: 0 32px; }
+.winter-choice p { font-size: clamp(11px, 2vw, 14px); margin: 0; }
+.winter-hand {
+  --gap: min(3vw, 24px);
+  display: flex;
+  justify-content: center;
+  gap: var(--gap);
+  margin: min(8vh, 56px) 0;
+  perspective: 1100px;
+}
+.winter-back {
+  position: relative;
+  width: min(25vw, 30vh, 186px);
+  aspect-ratio: 2/3;
+  padding: 0;
+  border: 0;
+  border-radius: 6% / 4%;
+  background: radial-gradient(ellipse at center, #aa354d 0%, #87233a 47%, #5d1026 100%);
+  color: #f8d79a;
+  box-shadow: inset 0 0 22px #27041170, 0 12px 32px #12040e77;
+  cursor: pointer;
+  font: min(4vw, 5vh, 32px) Georgia, serif;
+  transform: rotate(calc(var(--i) * 5deg));
+  animation: winter-deal .52s calc((var(--i) + 1) * .11s) backwards;
+  transition: transform .25s, filter .25s;
+}
+.winter-back svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.plume-glint { opacity: 0; }
+.winter-back:enabled:is(:hover,:focus-visible) {
+  transform: translateY(-6%) scale(1.04);
+  filter: brightness(1.05) drop-shadow(0 0 10px #f5a04438);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .winter-back:enabled:is(:hover,:focus-visible) .plume-ring {
+    animation: ring-glow 2.6s ease-in-out infinite;
+  }
+  .winter-back:enabled:is(:hover,:focus-visible) .plume-glint {
+    animation: feather-sweep 2.8s ease-in-out infinite;
+  }
+}
+@keyframes ring-glow {
+  0%, 100% { opacity: .78; }
+  50% { opacity: 1; filter: drop-shadow(0 0 2px #ffc668); }
+}
+@keyframes feather-sweep {
+  from { transform: translateY(44px); opacity: 0; }
+  24% { opacity: .55; }
+  58%, to { transform: translateY(-62px); opacity: 0; }
+}
+.revealing .winter-back.chosen { z-index: 2; animation: winter-turn .76s ease-in-out both; }
+.revealing .winter-back:not(.chosen) { animation: winter-dissolve .65s both; }
+.revealing .winter-back:not(.chosen)::after {
+  content: "✦";
+  position: absolute;
+  inset: 40% 0;
+  text-shadow: -1em 1em 3px gold, 1.3em -.8em 4px white, -.6em -1.6em 2px gold, .8em 2em 3px white;
+}
+@keyframes winter-deal {
+  from { opacity: 0; transform: translate(calc(var(--i) * (-100% - var(--gap))), 20%) scale(.7); }
+}
+@keyframes winter-turn {
+  50% { transform: translateX(calc(var(--i) * (-100% - var(--gap)))) scale(1.06); }
+  to { transform: translateX(calc(var(--i) * (-100% - var(--gap)))) rotateY(90deg) scale(1.3); }
+}
+@keyframes winter-dissolve {
+  55% { filter: brightness(2); background: transparent; color: white; border-color: transparent; box-shadow: none; }
+  to { transform: scale(1.35); filter: blur(3px); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .holiday-backdrop .winter-back { animation: none; transition: none; }
+}

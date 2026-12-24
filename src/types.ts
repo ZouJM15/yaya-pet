@@ -5,7 +5,7 @@ export type KeyboardOrientation = 'viewer' | 'mephisto';
 export type RenderMode = '3d' | '2d';
 export type EyeStyle3D = 'original' | 'ruby' | 'white-ruby' | 'white-crimson';
 
-export type CharacterPresetId = 'chick' | 'mephisto-dark' | 'mephisto-white' | 'custom';
+export type CharacterPresetId = 'chick' | 'mephisto-dark' | 'mephisto-gray' | 'mephisto-white' | 'custom';
 export type HeadTuftStyle = 'trio' | 'split' | 'single' | 'none';
 export type TailStyle = 'fan3' | 'split2' | 'plume' | 'none';
 export type BeakStyle = 'rounded' | 'sharp' | 'chubby';
@@ -20,6 +20,8 @@ export interface CharacterAppearance {
   pupilColor: string;
   tuftStyle: HeadTuftStyle;
   tuftColor: string;
+  tuftLinked?: boolean;
+  tailLinked?: boolean;
   tailStyle: TailStyle;
   tailColor: string;
 }
@@ -71,7 +73,7 @@ export type EdgeDockSide = 'none' | 'left' | 'right';
 
 export type BubbleTheme = 'light' | 'dark';
 
-export type ControlTabId = 'appearance' | 'interact' | 'system';
+export type ControlTabId = 'appearance' | 'wardrobe' | 'interact' | 'system';
 
 export interface KeyEventPayload {
   key: string;

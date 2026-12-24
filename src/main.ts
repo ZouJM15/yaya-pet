@@ -1,5 +1,7 @@
 import './style.css';
 import { settingsMarkup } from './settingsMarkup';
+import { bindWardrobe, type HolidayCardId } from './wardrobe';
+import { showCardChoice, pickRandomHolidayCard, showHolidayCardModal } from './holidayCard';
 import { applyDesktopSettingsPatch, hydrateDesktopPreferences, queueDesktopPreferencesSave, type DesktopSettings } from './desktopPreferenceStore';
 import { APP_VERSION } from './releases';
 import { detectCurrentDownloadSupport } from './downloadSupport';
@@ -9,7 +11,7 @@ import { MephistoAudio, type AudioChannel, type FixedAudioGroup } from './audio'
 import type { FixedSoundEffect } from './soundEffects';
 import { formatKeyBubbleLabel, normalizeKeyCode3D } from './scene3d/keyboardData';
 import type { MephistoScene3D } from './scene3d/MephistoScene3D';
-import { CROW_WHITE_LACE, CROW_WHITE_PLUME } from './scene3d/crowPalette';
+import { createDefaultPresets, restorePresets, syncFeathers, type ColorKey, type LinkKey } from './appearance';
 import type {
   BehaviorState3D,
   BubbleTheme,
@@ -48,62 +50,6 @@ const LAYOUT_LABELS: Record<KeyboardLayoutId, string> = {
   macbook: 'MacBook',
 };
 
-const PRESET_APPEARANCES: Record<'mephisto-dark' | 'mephisto-white', CharacterAppearance> = {
-  'mephisto-dark': {
-    preset: 'mephisto-dark',
-    featherColor: '#20222a',
-    wingColor: '#20222a',
-    beakColor: '#373a46',
-    beakStyle: 'rounded',
-    scleraColor: '#eceae4',
-    pupilColor: '#8e1628',
-    tuftStyle: 'trio',
-    tuftColor: '#20222a',
-    tailStyle: 'fan3',
-    tailColor: '#20222a',
-  },
-  'mephisto-white': {
-    preset: 'mephisto-white',
-    // Sampled from the shared white ramp: a hair under the ruff so the plumage sits inside the
-    // same cool-white family as the collar and the desk set instead of drifting warm.
-    featherColor: CROW_WHITE_PLUME,
-    wingColor: CROW_WHITE_PLUME,
-    beakColor: '#3e414d',
-    beakStyle: 'rounded',
-    scleraColor: CROW_WHITE_LACE,
-    pupilColor: '#7f1328',
-    tuftStyle: 'trio',
-    tuftColor: CROW_WHITE_PLUME,
-    tailStyle: 'fan3',
-    tailColor: CROW_WHITE_PLUME,
-  },
-};
-
-function createDefaultPresets(): PetPresetItem[] {
-  return [
-    {
-      id: 'mephisto-dark',
-      name: '黑鸦',
-      builtIn: true,
-      appearance: { ...PRESET_APPEARANCES['mephisto-dark'] },
-      keyboardColorMode: 'follow',
-      keyboardVariant: 'light',
-      keycapTheme: 'ruby',
-      micColorMode: 'animal',
-    },
-    {
-      id: 'mephisto-white',
-      name: '白鸦',
-      builtIn: true,
-      appearance: { ...PRESET_APPEARANCES['mephisto-white'] },
-      keyboardColorMode: 'follow',
-      keyboardVariant: 'light',
-      keycapTheme: 'ruby',
-      micColorMode: 'animal',
-    },
-  ];
-}
-
 const MAX_CUSTOM_PECK_KEYS = 3;
 
 const BEHAVIOR_PREVIEW_ITEMS: { id: BehaviorState3D; title: string; desc: string }[] = [
@@ -124,7 +70,8 @@ class MephistoApp {
   private readonly rustOwnsHitTest = this.isTauri && navigator.userAgent.includes('Windows');
   private readonly isMacDesktop = this.isTauri && navigator.userAgent.includes('Macintosh');
 
-  private appearance: CharacterAppearance = { ...PRESET_APPEARANCES['mephisto-dark'] };
+  private presets = createDefaultPresets();
+  private appearance: CharacterAppearance = { ...this.presets[0].appearance };
   private pupilRoundness = 1.0;
   private petScale = 1;
   private scaleChangeTask: Promise<void> = Promise.resolve();
@@ -171,17 +118,17 @@ class MephistoApp {
   private webRotating = false;
   private layoutId: KeyboardLayoutId = '98';
   private orientation: KeyboardOrientation = 'mephisto';
-  private keycapTheme: KeycapThemeId = 'retro';
+  private keycapTheme: KeycapThemeId = 'ruby';
   private keyboardColorMode: KeyboardColorMode = 'follow';
   private keyboardVariant: KeyboardColorVariant = 'light';
   private micColorMode: MicColorMode = 'animal';
-  private presets: PetPresetItem[] = createDefaultPresets();
   private activePresetId = 'mephisto-dark';
   private draggingPresetId: string | null = null;
   private peckMode: PeckMode = 'nearby';
   private customPeckKeys: string[] = ['Space', 'Enter', 'Backspace'];
   private isRecordingPeckKey = false;
   private activeTab: ControlTabId = 'appearance';
+  private wardrobe!: ReturnType<typeof bindWardrobe>;
   private privacyMode = false;
   private showKeyBubbles = true;
   private bubbleTheme: BubbleTheme = 'light';
@@ -285,7 +232,22 @@ class MephistoApp {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       this.getElementById('stage-loading')?.remove();
     }));
+    this.wardrobe = bindWardrobe(this.popoverEl.querySelector<HTMLElement>('.wardrobe')!,
+      this.isTauri,
+      outfit => {
+        this.scene3D.setOutfit(outfit);
+        this.getElementById('tuft-hint')!.textContent = outfit.head ? '摘帽可见呆毛' : '';
+      },
+      {
+        onVisitTree: () => { void this.setSettingsOpen(false); },
+        onLetter: letter => { void this.openHolidayCard(letter.card, letter.claimedAt !== undefined, letter.season); },
+      },
+    );
     this.bindControls();
+    this.initTreeInteraction();
+    (window as unknown as { __previewWinterCard?: (id?: HolidayCardId) => void }).__previewWinterCard = (id?: HolidayCardId) => {
+      void this.openHolidayCard(id ?? pickRandomHolidayCard(), true);
+    };
     this.bindLocalEvents();
     this.bindWebShell();
     this.scene3D.setShowKeyBubbles(this.showKeyBubbles);
@@ -295,6 +257,152 @@ class MephistoApp {
     if (this.isTauri) {
       void this.initTauriBridge();
     }
+  }
+
+  private treeTipTimer: number | null = null;
+  private treeTipEl?: HTMLDivElement;
+
+  private showTreeTip(text: string, x?: number, y?: number, durationMs = 2200): void {
+    const tip = this.treeTipEl;
+    if (!tip) return;
+    tip.textContent = text;
+    if (typeof x === 'number' && typeof y === 'number') {
+      tip.style.left = `${x}px`;
+      tip.style.top = `${Math.max(28, y - 14)}px`;
+    } else {
+      const r = this.stageCardEl.getBoundingClientRect();
+      tip.style.left = `${r.left + r.width * 0.72}px`;
+      tip.style.top = `${Math.max(28, r.top + r.height * 0.42)}px`;
+    }
+    tip.hidden = false;
+    if (this.treeTipTimer !== null) window.clearTimeout(this.treeTipTimer);
+    this.treeTipTimer = null;
+    tip.style.left = clamp(parseFloat(tip.style.left), tip.offsetWidth / 2 + 4, innerWidth - tip.offsetWidth / 2 - 4) + 'px';
+    if (durationMs > 0) {
+      this.treeTipTimer = window.setTimeout(() => {
+        this.treeTipTimer = null;
+        tip.hidden = true;
+      }, durationMs);
+    }
+  }
+
+  private clearTreeHint(): void {
+    if (this.treeTipTimer !== null) window.clearTimeout(this.treeTipTimer);
+    this.treeTipTimer = null;
+    if (this.treeTipEl) {
+      this.treeTipEl.hidden = true;
+      this.treeTipEl.textContent = '';
+    }
+    this.stageCardEl.style.cursor = '';
+  }
+
+  private initTreeInteraction(): void {
+    const tip = document.createElement('div');
+    tip.className = 'tree-tooltip';
+    tip.hidden = true;
+    document.body.appendChild(tip);
+    this.treeTipEl = tip;
+
+    if (!this.isTauri) return;
+    let lastBounds = '';
+    const hint = () => {
+      const current = this.wardrobe.currentLetter();
+      if (this.wardrobe.canReceiveWinterGift()) {
+        return current ? '有礼物待签收 · 点击继续阅读' : '有礼物啦 · 点击拆开冬日来信';
+      }
+      return !current && new Date().getMonth() === 11 ? '礼物正在送达' : '';
+    };
+    const refresh = () => {
+      this.wardrobe.refreshSeason();
+      this.scene3D.setTreeFestivalReady(this.wardrobe.canReceiveWinterGift());
+      const message = hint();
+      if (!message && !tip.hidden) this.clearTreeHint();
+      else if (!tip.hidden && this.treeTipTimer === null) tip.textContent = message;
+      if (this.rustOwnsHitTest) {
+        const bounds = message ? this.scene3D.deskTreeBounds() : null;
+        const key = JSON.stringify(bounds);
+        if (key === lastBounds) return;
+        lastBounds = key;
+        void import('@tauri-apps/api/core').then(({ invoke }) =>
+          invoke('set_tree_bounds', { bounds })).catch(() => { lastBounds = ''; });
+      }
+    };
+    refresh();
+    window.setInterval(refresh, 1000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+
+    this.stageCardEl.addEventListener('pointermove', e => {
+      const message = hint();
+      if (!message || this.dragMode !== 'none' || !this.scene3D.hitsDeskTree(e.clientX, e.clientY)) {
+        if (this.treeTipTimer === null) tip.hidden = true;
+        this.stageCardEl.style.cursor = '';
+        return;
+      }
+      this.showTreeTip(message, e.clientX, e.clientY, 0);
+      this.stageCardEl.style.cursor = this.wardrobe.canReceiveWinterGift() ? 'pointer' : '';
+    });
+
+    this.stageCardEl.addEventListener('pointerleave', () => {
+      if (this.treeTipTimer === null) tip.hidden = true;
+      this.stageCardEl.style.cursor = '';
+    });
+
+    // Capture on press, before the canvas can turn the gesture into a pet/desk drag.
+    let press: { id: number; x: number; y: number } | undefined;
+    this.stageCardEl.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0 || this.dragMode !== 'none' || !hint() ||
+          !this.scene3D.hitsDeskTree(e.clientX, e.clientY)) return;
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      this.stageCardEl.setPointerCapture(e.pointerId);
+      e.stopPropagation();
+    }, true);
+    this.stageCardEl.addEventListener('lostpointercapture', e => {
+      if (press?.id === e.pointerId) press = undefined;
+    });
+    this.stageCardEl.addEventListener('pointerup', e => {
+      if (press?.id !== e.pointerId) return;
+      const start = press;
+      press = undefined;
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 9) return;
+      if (this.wardrobe.canReceiveWinterGift()) {
+        tip.hidden = true;
+        const letter = this.wardrobe.currentLetter();
+        const season = letter?.season ?? this.wardrobe.prepareDeal();
+        if (season !== undefined) void this.openHolidayCard(letter?.card ?? 'choose', false, season);
+        else this.showTreeTip('未能保存来信，请重试', e.clientX, e.clientY);
+      } else if (hint() === '礼物正在送达') {
+        this.showTreeTip('礼物正在送达', e.clientX, e.clientY);
+      }
+    });
+  }
+
+  private signLetter(season: number, card: HolidayCardId): boolean {
+    const ok = this.wardrobe.claimWinterGift(season, card);
+    if (ok && this.wardrobe.currentLetter()?.season === season) this.clearTreeHint();
+    this.scene3D.setTreeFestivalReady(this.wardrobe.canReceiveWinterGift());
+    return ok;
+  }
+
+  private async openHolidayCard(cardId: HolidayCardId | 'choose', replayOnly: boolean, season = 0): Promise<void> {
+    if (this.isTauri) {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('open_holiday_card_window', { card: cardId, replay: replayOnly, season });
+        return;
+      } catch (err) {
+        console.warn('打开全屏贺卡窗口失败，回退页内展示:', err);
+      }
+    }
+    if (cardId === 'choose') {
+      showCardChoice(index => this.wardrobe.chooseLetter(season, index),
+        card => showHolidayCardModal(card, { onClaim: () => this.signLetter(season, card) }));
+      return;
+    }
+    showHolidayCardModal(cardId, {
+      replayOnly,
+      onClaim: () => this.signLetter(season, cardId),
+    });
   }
 
   private mountUI(): void {
@@ -966,6 +1074,11 @@ class MephistoApp {
       }
     }
     for (const channel of ['song', 'caw'] as AudioChannel[]) {
+      const slider = this.getElementById(`${channel}-volume`) as HTMLInputElement | null;
+      const reset = this.getElementById(`${channel}-volume-reset`);
+      const percent = Math.round(this.audio.getChannelVolume(channel) * 100);
+      if (slider) slider.value = String(percent);
+      if (reset) reset.textContent = `${percent}%`;
       const btn = this.querySelector<HTMLButtonElement>(`[data-custom-audio-btn="${channel}"]`);
       if (btn) {
         const on = this.audio.isEnabled(channel);
@@ -1004,6 +1117,12 @@ class MephistoApp {
       this.audio.setMasterVolume(Number((event.target as HTMLInputElement).value) / 100);
     });
     this.getElementById('master-volume-reset')?.addEventListener('click', () => this.audio.setMasterVolume(1));
+    for (const channel of ['song', 'caw'] as AudioChannel[]) {
+      this.getElementById(`${channel}-volume`)?.addEventListener('input', event => {
+        this.audio.setChannelVolume(channel, (event.target as HTMLInputElement).valueAsNumber / 100);
+      });
+      this.getElementById(`${channel}-volume-reset`)?.addEventListener('click', () => this.audio.setChannelVolume(channel, 1));
+    }
     this.querySelectorAll<HTMLButtonElement>('[data-custom-audio-btn]').forEach(btn => {
       btn.addEventListener('click', () => {
         const channel = btn.dataset.customAudioBtn as AudioChannel;
@@ -1122,21 +1241,32 @@ class MephistoApp {
 
     this.getElementById('act-auto')!.addEventListener('click', () => this.scene3D.resumeBehavior());
 
-    this.querySelectorAll<HTMLButtonElement>('[data-mephisto-eye]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = btn.dataset.mephistoEye;
-        if (mode === 'dark-ruby') {
-          this.appearance = { ...this.appearance, scleraColor: '#e0364a', pupilColor: '#111015' };
-        } else if (mode === 'dark-crimson') {
-          this.appearance = { ...this.appearance, scleraColor: '#eceae4', pupilColor: '#8e1628' };
-        } else if (mode === 'white-crimson') {
-          this.appearance = { ...this.appearance, scleraColor: '#f5f6fa', pupilColor: '#7f1328' };
-        } else if (mode === 'white-ruby') {
-          this.appearance = { ...this.appearance, scleraColor: '#f5f6fa', pupilColor: '#e0364a' };
-        }
-        this.applyAppearance();
-        this.syncUIState();
+    const updateColors = () => {
+      syncFeathers(this.appearance);
+      this.applyAppearance();
+      this.syncPalette();
+      this.savePreferences();
+      this.scheduleSettingsSnapshot();
+    };
+    this.querySelectorAll<HTMLInputElement>('[data-color-key]').forEach(input => {
+      const key = input.dataset.colorKey as ColorKey;
+      input.addEventListener('input', () => {
+        this.appearance[key] = input.value;
+        updateColors();
       });
+    });
+    this.querySelectorAll<HTMLButtonElement>('[data-link-key]').forEach(button => {
+      const key = button.dataset.linkKey as LinkKey;
+      button.addEventListener('click', () => {
+        this.appearance[key] = !this.appearance[key];
+        updateColors();
+      });
+    });
+    this.getElementById('reset-palette')!.addEventListener('click', () => {
+      const defaults = createDefaultPresets().find(item => item.id === this.activePresetId)!;
+      const { tuftStyle, tailStyle } = this.appearance;
+      this.appearance = { ...defaults.appearance, tuftStyle, tailStyle };
+      updateColors();
     });
 
     this.querySelectorAll<HTMLButtonElement>('[data-tuft]').forEach((btn) => {
@@ -1194,6 +1324,7 @@ class MephistoApp {
     this.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activeTab = btn.dataset.tab as ControlTabId;
+        this.wardrobe.show(this.activeTab === 'wardrobe');
         this.syncUIState();
       });
     });
@@ -1446,17 +1577,20 @@ class MephistoApp {
       if (!this.menuWindow) throw new Error('设置窗口创建失败');
       await this.positionSettingsWindow();
       this.settingsOpen = true;
+      this.wardrobe.show(this.activeTab === 'wardrobe');
       try {
         await this.publishSettings();
         await this.menuWindow.show();
         await this.menuWindow.setFocus();
       } catch (error) {
         this.settingsOpen = false;
+        this.wardrobe.show(false);
         await invoke('hide_settings_window').catch(() => {});
         throw error;
       }
     } else {
       this.settingsOpen = false;
+      this.wardrobe.show(false);
       this.isRecordingPeckKey = false;
       await invoke('hide_settings_window');
       this.menuWindow = null;
@@ -1721,7 +1855,7 @@ class MephistoApp {
   }
 
   private isMephisto(): boolean {
-    return this.appearance.preset === 'mephisto-dark' || this.appearance.preset === 'mephisto-white';
+    return this.appearance.preset.startsWith('mephisto-');
   }
 
   private applyPresetItem(item: PetPresetItem): void {
@@ -1742,18 +1876,23 @@ class MephistoApp {
     if (!host) return;
     host.innerHTML = '';
     for (const item of this.presets) {
-      const pill = document.createElement('div');
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.setAttribute('aria-pressed', String(item.id === this.activePresetId));
       pill.className = 'preset-pill' +
         (item.id === this.activePresetId ? ' active' : '') +
         (item.id === this.draggingPresetId ? ' dragging' : '');
       pill.dataset.presetId = item.id;
+      pill.style.setProperty('--plume', item.appearance.featherColor);
       pill.title = '点击切换 · 长按拖动排序';
 
       const label = document.createElement('span');
       label.textContent = item.name;
       pill.appendChild(label);
       pill.draggable = this.isTauri;
-      if (this.isTauri) pill.addEventListener('click', () => this.applyPresetItem(item));
+      pill.addEventListener('click', event => {
+        if (this.isTauri || event.detail === 0) this.applyPresetItem(item);
+      });
 
       let pressTimer: number | null = null;
       let dragging = false;
@@ -1811,6 +1950,24 @@ class MephistoApp {
     }
   }
 
+  private syncPalette(): void {
+    const a = this.appearance;
+    this.querySelectorAll<HTMLInputElement>('[data-color-key]').forEach(input => {
+      const key = input.dataset.colorKey as ColorKey;
+      const linked = key === 'tuftColor' ? a.tuftLinked : key === 'tailColor' && a.tailLinked;
+      input.disabled = !!linked;
+      if (input.value !== a[key]) input.value = a[key];
+      input.title = linked ? '跟随主体，点击链条可单独调色' : a[key].toUpperCase();
+    });
+    this.querySelectorAll<HTMLButtonElement>('[data-link-key]').forEach(button => {
+      const linked = !!a[button.dataset.linkKey as LinkKey];
+      button.setAttribute('aria-pressed', String(linked));
+      button.title = linked ? '解除关联，单独调色' : '重新跟随主体色';
+    });
+    const pill = this.getElementById('preset-list')?.querySelector<HTMLElement>('.active');
+    pill?.style.setProperty('--plume', a.featherColor);
+  }
+
   private applyAppearance(): void {
     this.scene3D.setAppearance(this.appearance);
     if (this.keyboardColorMode === 'follow') {
@@ -1821,7 +1978,7 @@ class MephistoApp {
 
   private getKeyboardAccentHex(): string {
     if (this.keyboardColorMode === 'follow') return this.getFollowAccentHex();
-    return this.keycapTheme === 'retro' ? '#ea862c' : '#b02334';
+    return '#b02334';
   }
 
   private applyMicColor(): void {
@@ -1948,23 +2105,7 @@ class MephistoApp {
       b.classList.toggle('active', b.dataset.tail === this.appearance.tailStyle);
     });
 
-    const mephEyeRow = this.getElementById('mephisto-eye-row');
-    const mephEyeBox = this.getElementById('mephisto-eye-presets')!;
-    const isMephisto = this.isMephisto();
-    mephEyeRow?.classList.toggle('hidden', !isMephisto);
-    mephEyeBox.querySelectorAll<HTMLButtonElement>('[data-mephisto-eye]').forEach((b) => {
-      const m = b.dataset.mephistoEye!;
-      const showForDark = this.appearance.preset === 'mephisto-dark' && (m === 'dark-ruby' || m === 'dark-crimson');
-      const showForWhite = this.appearance.preset === 'mephisto-white' && (m === 'white-ruby' || m === 'white-crimson');
-      b.classList.toggle('hidden', !(showForDark || showForWhite));
-      const sc = this.appearance.scleraColor.toLowerCase();
-      const pc = this.appearance.pupilColor.toLowerCase();
-      const active =
-        (m === 'dark-ruby' && sc === '#e0364a' && pc === '#111015') ||
-        ((m === 'dark-crimson' || m === 'white-crimson') && (sc === '#f5f6fa' || sc === '#eceae4') && (pc === '#7f1328' || pc === '#8e1628')) ||
-        (m === 'white-ruby' && sc === '#f5f6fa' && pc === '#e0364a');
-      b.classList.toggle('active', active);
-    });
+    this.syncPalette();
 
     this.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((b) => {
       b.classList.toggle('active', this.keyboardColorMode === 'custom' && (b.dataset.theme === this.keycapTheme || (this.keycapTheme === 'sylus' && b.dataset.theme === 'ruby')));
@@ -2030,47 +2171,10 @@ class MephistoApp {
   private restorePreferences(): void {
     try {
       const data = JSON.parse(localStorage.getItem('mephisto.preferences.v2') ?? '{}');
-      if (Array.isArray(data.presets) && data.presets.length > 0) {
-        const filtered = (data.presets as PetPresetItem[])
-          .filter((p) => p.id === 'mephisto-dark' || p.id === 'mephisto-white')
-          .map((p) => ({
-            ...p,
-            name: p.id === 'mephisto-dark' ? '黑鸦' : '白鸦',
-            builtIn: true,
-            appearance: {
-              ...p.appearance,
-              ...(p.id === 'mephisto-white' ? {
-                featherColor: PRESET_APPEARANCES['mephisto-white'].featherColor,
-                wingColor: PRESET_APPEARANCES['mephisto-white'].wingColor,
-                tuftColor: PRESET_APPEARANCES['mephisto-white'].tuftColor,
-                tailColor: PRESET_APPEARANCES['mephisto-white'].tailColor,
-              } : {
-                featherColor: PRESET_APPEARANCES['mephisto-dark'].featherColor,
-                wingColor: PRESET_APPEARANCES['mephisto-dark'].wingColor,
-                tuftColor: PRESET_APPEARANCES['mephisto-dark'].tuftColor,
-                tailColor: PRESET_APPEARANCES['mephisto-dark'].tailColor,
-              }),
-              scleraColor: CROW_WHITE_LACE,
-              pupilColor: '#7f1328',
-            },
-          }));
-        if (filtered.length === 2) this.presets = filtered;
-      }
-      if (data.activePresetId === 'mephisto-dark' || data.activePresetId === 'mephisto-white') {
-        this.activePresetId = data.activePresetId;
-      } else {
-        this.activePresetId = this.presets[0].id;
-      }
-      const chosenPreset = this.presets.find((p) => p.id === this.activePresetId) ?? this.presets[0];
-      this.appearance = { ...chosenPreset.appearance };
-      if (data.appearance && typeof data.appearance === 'object') {
-        const a = data.appearance;
-        if (['mephisto-dark', 'mephisto-white'].includes(a.preset)) this.appearance.preset = a.preset;
-        if (typeof a.scleraColor === 'string') this.appearance.scleraColor = a.scleraColor;
-        if (typeof a.pupilColor === 'string') this.appearance.pupilColor = a.pupilColor;
-        if (['trio', 'none'].includes(a.tuftStyle)) this.appearance.tuftStyle = a.tuftStyle;
-        if (['fan3', 'none'].includes(a.tailStyle)) this.appearance.tailStyle = a.tailStyle;
-      }
+      const { presets, active } = restorePresets(data);
+      this.presets = presets;
+      this.activePresetId = active.id;
+      this.appearance = { ...active.appearance };
       if (typeof data.pupilRoundness === 'number' && Number.isFinite(data.pupilRoundness)) {
         this.pupilRoundness = Math.max(0, Math.min(1, data.pupilRoundness));
       }
@@ -2082,7 +2186,10 @@ class MephistoApp {
       if (['light', 'dark'].includes(data.canvasTheme)) this.canvasTheme = data.canvasTheme;
       if (['65', '87', '98', '108', 'macbook'].includes(data.layoutId)) this.layoutId = data.layoutId;
       if (['viewer', 'mephisto'].includes(data.orientation)) this.orientation = data.orientation;
-      if (['retro', 'ruby', 'sylus', 'obsidian'].includes(data.keycapTheme)) this.keycapTheme = data.keycapTheme;
+      this.keycapTheme = active.keycapTheme;
+      this.keyboardColorMode = active.keyboardColorMode;
+      this.keyboardVariant = active.keyboardVariant;
+      this.micColorMode = active.micColorMode;
       if (['follow', 'custom'].includes(data.keyboardColorMode)) this.keyboardColorMode = data.keyboardColorMode;
       if (['light', 'contrast'].includes(data.keyboardVariant)) this.keyboardVariant = data.keyboardVariant;
       if (['animal', 'keyboard'].includes(data.micColorMode)) this.micColorMode = data.micColorMode;
@@ -2098,6 +2205,11 @@ class MephistoApp {
   }
 
   private savePreferences(): void {
+    const active = this.presets.find(item => item.id === this.activePresetId);
+    if (active) Object.assign(active, {
+      appearance: { ...this.appearance }, keyboardColorMode: this.keyboardColorMode,
+      keyboardVariant: this.keyboardVariant, keycapTheme: this.keycapTheme, micColorMode: this.micColorMode,
+    });
     try {
       localStorage.setItem('mephisto.preferences.v2', JSON.stringify({
         appearance: this.appearance, pupilRoundness: this.pupilRoundness,
@@ -2107,7 +2219,7 @@ class MephistoApp {
         orientation: this.orientation, keycapTheme: this.keycapTheme,
         keyboardColorMode: this.keyboardColorMode, keyboardVariant: this.keyboardVariant,
         micColorMode: this.micColorMode,
-        presets: this.presets, activePresetId: this.activePresetId,
+        presets: this.presets, activePresetId: this.activePresetId, grayPaletteVersion: 2,
         peckMode: this.peckMode, showKeyBubbles: this.showKeyBubbles,
         bubbleTheme: this.bubbleTheme,
         autoPasswordPrivacy: this.autoPasswordPrivacy, lightweightMode: this.lightweightMode, customPeckKeys: this.customPeckKeys,
@@ -2316,7 +2428,8 @@ class MephistoApp {
           void this.toggleWebPeek();
           break;
         case 'coat': {
-          const nextId = this.activePresetId === 'mephisto-white' ? 'mephisto-dark' : 'mephisto-white';
+          const index = this.presets.findIndex(item => item.id === this.activePresetId);
+          const nextId = this.presets[(index + 1) % this.presets.length].id;
           const next = this.presets.find((item) => item.id === nextId);
           if (next) this.applyPresetItem(next);
           // A white crow on a cream page disappears. Keep at least one of the two
@@ -2408,6 +2521,7 @@ class MephistoApp {
   }
 
   private setWebSettingsTab(tab: string): void {
+    this.wardrobe.show(tab === 'wardrobe');
     this.popoverEl.dataset.webActive = tab;
     this.popoverEl.querySelectorAll<HTMLButtonElement>('[data-web-tab]').forEach((button) => {
       const selected = button.dataset.webTab === tab;
@@ -2784,7 +2898,29 @@ class MephistoApp {
       });
 
       await listen<KeyEventPayload>('global-key', (ev) => {
-        if (!this.isRecordingPeckKey) this.dispatchKey(ev.payload);
+        // Native input already filters held-key repeats and password fields.
+        if (ev.payload.pressed && !this.isRecordingPeckKey && !this.privacyMode && this.wardrobe.stroke()) {
+          const ruby = document.createElement('div');
+          ruby.className = 'ruby-earned';
+          ruby.textContent = '♦ +2';
+          this.stageCardEl.append(ruby);
+          window.setTimeout(() => ruby.remove(), 1350);
+        }
+        if (!this.isRecordingPeckKey) {
+          this.dispatchKey(ev.payload);
+        }
+      });
+      await listen<{ index: number; season: number; request: string }>('holiday-card-select', async ({ payload }) => {
+        const { index, season, request } = payload;
+        const card = this.wardrobe.chooseLetter(season, index);
+        const { emit } = await import('@tauri-apps/api/event');
+        await emit('holiday-card-selected', { card, request });
+      });
+      await listen<{ card: HolidayCardId; season: number; request: string }>('holiday-card-claim', async ({ payload }) => {
+        const { card, season, request } = payload;
+        const ok = this.signLetter(season, card);
+        const { emit } = await import('@tauri-apps/api/event');
+        await emit('holiday-card-result', { ok, request });
       });
       await listen<MouseEventPayload & { clientX: number; clientY: number }>('global-mouse', (ev) => {
         this.lastGlobalMouseAt = performance.now();
@@ -2830,7 +2966,7 @@ class MephistoApp {
         // On Windows, Rust owns click-through and needs no JS hit test or IPC.
         if (!this.rustOwnsHitTest) {
           const element = document.elementFromPoint(clientX, clientY);
-          const ui = element?.closest('button,input,label,#settings-popover,#lookbook-overlay,#btn-settings-gear');
+          const ui = element?.closest('button,input,label,#settings-popover,#lookbook-overlay,#btn-settings-gear,.holiday-backdrop');
           const hit = this.scene3D.hitsDesktopContent(clientX, clientY);
           const ignore = !ui && !hit && !this.edgePullActive && !this.isLeftMouseHeld;
           if (ignore !== this.nativeIgnoreCursor) {
@@ -2840,6 +2976,15 @@ class MephistoApp {
         }
       });
       await listen<MouseClickPayload>('global-mouse-click', (ev) => {
+        if (ev.payload.pressed && !this.isRecordingPeckKey && !this.privacyMode) {
+          if (this.wardrobe.stroke()) {
+            const ruby = document.createElement('div');
+            ruby.className = 'ruby-earned';
+            ruby.textContent = '♦ +2';
+            this.stageCardEl.append(ruby);
+            window.setTimeout(() => ruby.remove(), 1350);
+          }
+        }
         if (ev.payload.button === 'left') {
           this.isLeftMouseHeld = ev.payload.pressed;
           if (!ev.payload.pressed && this.dragMode !== 'none') {

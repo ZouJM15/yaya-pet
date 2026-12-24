@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { Outfit } from '../wardrobe';
+import { festivePiece } from './festive';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type {
@@ -287,8 +289,8 @@ export class MephistoScene3D {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
-      preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+      powerPreference: 'low-power',
     });
     this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.setSize(w, h);
@@ -303,7 +305,9 @@ export class MephistoScene3D {
 
     // Soft studio IBL: gives the velvet sheen & satin beak believable reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const envScene = new RoomEnvironment();
+    this.envTexture = pmrem.fromScene(envScene, 0.04).texture;
+    envScene.dispose();
     pmrem.dispose();
     this.scene.environment = this.envTexture;
     this.scene.environmentIntensity = 0.38;
@@ -440,6 +444,8 @@ export class MephistoScene3D {
         dom.setPointerCapture(e.pointerId);
         return;
       }
+
+      if (this.hitsDeskTree(e.clientX, e.clientY)) return;
 
       // Keyboard / mouse area: quick click reveals gear icon; long-press / drag moves window!
       // Use the front-most surface so a keycap sitting in front of the bird still owns the press.
@@ -710,7 +716,7 @@ export class MephistoScene3D {
       // the keyboard sits in front of the torso and used to be read as a hit on the crow, which made
       // the desk set caw.
       const front = this.pickFrontTarget(e.clientX, e.clientY);
-      if (front === 'peripherals') return;
+      if (front === 'peripherals' || this.hitsDeskTree(e.clientX, e.clientY)) return;
       if (this.edgeDock !== 'none') {
         if (front === 'character') this.callbacks.onEdgeDoubleClickReturn?.();
         return;
@@ -803,6 +809,7 @@ export class MephistoScene3D {
       }
       if (hidden) continue;
       for (let obj: THREE.Object3D | null = hit.object; obj; obj = obj.parent) {
+        if (obj === this.peripherals.deskPropAnchor) return 'none';
         if (obj === this.peripherals.root) return 'peripherals';
       }
       return 'character';
@@ -1357,6 +1364,61 @@ export class MephistoScene3D {
 
   public setPupilRoundness(value: number): void {
     this.character.setPupilRoundness(value);
+  }
+
+  private outfitZoom = 1;
+  private deskPiece?: ReturnType<typeof festivePiece>;
+  private treeFestivalReady = false;
+
+  public setTreeFestivalReady(ready: boolean): void {
+    this.treeFestivalReady = ready;
+  }
+
+  // Native click-through uses window fractions, independent of the monitor DPI.
+  public deskTreeBounds(): number[] | null {
+    if (!this.deskPiece || this.edgeDock !== 'none' || !this.peripherals.root.visible) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const projection = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    const box = new THREE.Box3().setFromObject(this.deskPiece.group).applyMatrix4(projection);
+    if (box.isEmpty()) return null;
+    return [
+      (rect.left + (1 + box.min.x) * rect.width / 2) / innerWidth,
+      (rect.top + (1 - box.max.y) * rect.height / 2) / innerHeight,
+      (rect.left + (1 + box.max.x) * rect.width / 2) / innerWidth,
+      (rect.top + (1 - box.min.y) * rect.height / 2) / innerHeight,
+    ].map(n => Math.round(n * 200) / 200);
+  }
+
+  public hitsDeskTree(clientX: number, clientY: number): boolean {
+    if (!this.deskPiece || this.edgeDock !== 'none') return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    this.pointerNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    return this.raycaster.intersectObject(this.deskPiece.group, true).some(hit => {
+      for (let obj: THREE.Object3D | null = hit.object; obj; obj = obj.parent) if (!obj.visible) return false;
+      return true;
+    });
+  }
+
+  public setOutfit(outfit: Outfit): void {
+    this.character.setOutfit(outfit);
+    const deskId = outfit.desk;
+    if (this.deskPiece?.id !== deskId) {
+      this.deskPiece?.dispose();
+      this.deskPiece = undefined;
+      if (deskId) {
+        const piece = festivePiece(deskId);
+        this.deskPiece = piece;
+        this.peripherals.deskPropAnchor.add(piece.group);
+      }
+    }
+    this.outfitZoom = 1;
+    this.activeUntilMs = performance.now() + 350;
   }
 
   public setAppearance(appearance: CharacterAppearance): void {
@@ -2180,9 +2242,9 @@ export class MephistoScene3D {
   }
 
   private fitHeldTuftInView(dt: number): void {
-    let targetZoom = 1;
+    let targetZoom = this.outfitZoom;
     if (this.behavior.held || this.behavior.state === 'grabbed') {
-      const tuft = this.character.tuftGroup;
+      const tuft = this.character.anchors.hat.children.length ? this.character.anchors.hat : this.character.tuftGroup;
       tuft.updateWorldMatrix(true, true);
       this.camera.updateMatrixWorld();
       this.tmpBox.setFromObject(tuft);
@@ -2194,14 +2256,14 @@ export class MephistoScene3D {
             top = Math.max(top, this.tmpCorner.set(x, max.y, z).project(this.camera).y);
           }
         }
-        if (top > 0) targetZoom = Math.min(1, 0.91 * this.camera.zoom / top);
+        if (top > 0) targetZoom = Math.min(targetZoom, 0.91 * this.camera.zoom / top);
       }
     }
     const zoom = targetZoom < this.camera.zoom
       ? targetZoom
       : THREE.MathUtils.lerp(this.camera.zoom, targetZoom, 1 - Math.exp(-8 * dt));
     if (Math.abs(zoom - this.camera.zoom) > 0.00001) {
-      this.camera.zoom = Math.abs(zoom - 1) < 0.001 ? 1 : zoom;
+      this.camera.zoom = Math.abs(zoom - this.outfitZoom) < 0.001 ? this.outfitZoom : zoom;
       this.camera.updateProjectionMatrix();
     }
   }
@@ -2280,7 +2342,7 @@ export class MephistoScene3D {
         this.edgePreview !== 'none' ||
         this.edgePreviewBlend > 0.01 ||
         this.resettingCamera ||
-        this.camera.zoom !== 1 ||
+        this.camera.zoom !== this.outfitZoom ||
         this.isPointerDown ||
         this.feathers.length > 0 ||
         this.moodSprites.length > 0 ||
@@ -2337,6 +2399,7 @@ export class MephistoScene3D {
       this.peripherals.root.scale.setScalar(0.75 + keyboardReveal * 0.25);
       this.updateWings(dt);
       this.updateParticles(dt);
+      this.deskPiece?.animate?.(nowMs * 0.001, this.treeFestivalReady);
 
       // Hard-hide the fake contact shadow the moment the bird starts heading for an edge
       // (matches KuroCat: `catShadow.visible = peek < 0.35`). The opacity ramp below is kept
@@ -2390,6 +2453,9 @@ export class MephistoScene3D {
   }
 
   public dispose(): void {
+    this.character.setOutfit({});
+    this.deskPiece?.dispose();
+    this.deskPiece = undefined;
     this.disposed = true;
     this.interactionEvents.abort();
     this.clearWindowDragState();

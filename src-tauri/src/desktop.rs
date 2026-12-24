@@ -17,6 +17,15 @@ static MACOS_VISIBILITY_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::s
 #[cfg(target_os = "macos")]
 static MACOS_LAST_SHOW: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
+static TREE_BOUNDS: std::sync::Mutex<Option<[f64; 4]>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+pub fn set_tree_bounds(bounds: Option<[f64; 4]>) {
+    if let Ok(mut current) = TREE_BOUNDS.lock() {
+        *current = bounds;
+    }
+}
+
 pub fn set_edge_dock(side: &str) {
     #[cfg(any(windows, target_os = "macos"))]
     {
@@ -43,7 +52,11 @@ fn is_interactive_hit(side: u8, rx: f64, ry: f64) -> bool {
             let dy = (ry - 0.50) / 0.28;
             let over_bird = dx * dx + dy * dy <= 1.0;
             let over_desk = (0.04..=0.96).contains(&rx) && (0.72..=0.96).contains(&ry);
-            over_bird || over_desk
+            let over_tree = TREE_BOUNDS.lock().ok().and_then(|bounds| *bounds)
+                .is_some_and(|[left, top, right, bottom]| {
+                    (left..=right).contains(&rx) && (top..=bottom).contains(&ry)
+                });
+            over_bird || over_desk || over_tree
         }
     }
 }
@@ -1029,6 +1042,15 @@ mod hit_test_tests {
         assert!(is_interactive_hit(0, 0.50, 0.90));
         assert!(!is_interactive_hit(0, 0.85, 0.25));
         assert!(!is_interactive_hit(0, 0.02, 0.10));
+    }
+
+    #[test]
+    fn tree_can_receive_clicks_above_the_keyboard() {
+        super::set_tree_bounds(Some([0.78, 0.51, 0.93, 0.8]));
+        assert!(is_interactive_hit(0, 0.82, 0.55));
+        assert!(!is_interactive_hit(1, 0.82, 0.55));
+        super::set_tree_bounds(None);
+        assert!(!is_interactive_hit(0, 0.82, 0.55));
     }
 
     #[test]
