@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ (startsWith(github.ref_name, 'codex/macos-test-v') || startsWith(github.ref_name, 'gemini/macos-test-v')) && 'macos-15-intel' || 'macos-latest' }}
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
